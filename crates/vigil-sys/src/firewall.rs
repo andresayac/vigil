@@ -376,35 +376,58 @@ pub fn summarize(rules: &[FirewallRule]) -> Summary {
 
 /// The profiles and every rule (with flags), read on a worker thread; gives up after `timeout`.
 pub fn read(timeout: Duration) -> Result<Firewall, SysError> {
-    let mut firewall = worker::run("vigil-firewall", timeout, read_now).map_err(|error| {
+    let mut firewall = in_time(timeout, read_now)?;
+    analyze(&mut firewall, &Folders::live());
+    Ok(firewall)
+}
+
+/// The three profiles alone, without the rules.
+pub fn profiles(timeout: Duration) -> Result<Vec<FirewallProfile>, SysError> {
+    in_time(timeout, || {
+        let _com = Com::multithreaded();
+        Ok(read_profiles(&open_policy()?))
+    })
+}
+
+fn in_time<T: Send + 'static>(
+    timeout: Duration,
+    work: impl FnOnce() -> Result<T, SysError> + Send + 'static,
+) -> Result<T, SysError> {
+    worker::run("vigil-firewall", timeout, work).map_err(|error| {
         let problem = match error {
             NoAnswer::NotStarted(e) => tr!("reading the firewall rules: {0}", e),
             _ => tr!("reading the firewall rules took too long"),
         };
         SysError::new(problem, 0)
-    })??;
-    analyze(&mut firewall, &Folders::live());
-    Ok(firewall)
+    })?
+}
+
+fn open_policy() -> Result<INetFwPolicy2, SysError> {
+    // SAFETY: plain COM activation of the in-process firewall policy object.
+    unsafe { CoCreateInstance(&NetFwPolicy2, None, CLSCTX_INPROC_SERVER) }
+        .map_err(|e| SysError::from_windows(&tr!("opening the firewall settings"), &e))
 }
 
 fn read_now() -> Result<Firewall, SysError> {
     let _com = Com::multithreaded();
-    // SAFETY: plain COM activation of the in-process firewall policy object.
-    let policy: INetFwPolicy2 = unsafe { CoCreateInstance(&NetFwPolicy2, None, CLSCTX_INPROC_SERVER) }
-        .map_err(|e| SysError::from_windows(&tr!("opening the firewall settings"), &e))?;
+    let policy = open_policy()?;
+    let profiles = read_profiles(&policy);
+    let mut rules = read_rules(&policy)?;
+    assign_keys(&mut rules);
+    Ok(Firewall { profiles, rules })
+}
+
+fn read_profiles(policy: &INetFwPolicy2) -> Vec<FirewallProfile> {
     // SAFETY: COM property reads on a live object.
     let current = unsafe { policy.CurrentProfileTypes() }.unwrap_or(0);
-    let profiles = [
+    [
         (NET_FW_PROFILE2_DOMAIN, "domain"),
         (NET_FW_PROFILE2_PRIVATE, "private"),
         (NET_FW_PROFILE2_PUBLIC, "public"),
     ]
     .iter()
-    .map(|(kind, name)| read_profile(&policy, *kind, name, current))
-    .collect();
-    let mut rules = read_rules(&policy)?;
-    assign_keys(&mut rules);
-    Ok(Firewall { profiles, rules })
+    .map(|(kind, name)| read_profile(policy, *kind, name, current))
+    .collect()
 }
 
 fn action_name(action: NET_FW_ACTION) -> String {

@@ -10,11 +10,10 @@ rust-version.workspace = true
 publish = false
 
 [dev-dependencies]
+base64 = "0.22"
 vigil-testkit = { path = "../vigil-testkit" }
 
 [dependencies]
-# Collector input sent on standard input (paths in any language).
-base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 regex = "1"
 serde = { version = "1", features = ["derive"] }

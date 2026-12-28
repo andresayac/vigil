@@ -11,24 +11,8 @@ use vigil_sys::net::Endpoint;
 use vigil_sys::tasks::{ScheduledTask, TaskAction};
 use vigil_sys::{net, netcfg, process, programs, services, tasks};
 
+use super::{capitalized, known};
 use crate::lenient::round_to;
-
-/// `null` instead of an empty text: what was not read is not an empty value.
-fn known(text: &str) -> Value {
-    if text.is_empty() { Value::Null } else { json!(text) }
-}
-
-/// "start_pending" -> "Start Pending", "running" -> "Running".
-fn capitalized(words: &str) -> String {
-    let word = |w: &str| {
-        let mut chars = w.chars();
-        chars
-            .next()
-            .map(|c| c.to_uppercase().chain(chars).collect::<String>())
-            .unwrap_or_default()
-    };
-    words.split('_').map(word).collect::<Vec<_>>().join(" ")
-}
 
 /// The programs of the Installed apps list, without repeats.
 pub(super) fn collect_programs() -> Vec<Value> {

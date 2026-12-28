@@ -65,6 +65,22 @@ pub(crate) fn local_iso(raw: i64) -> Option<String> {
     local_filetime(raw).map(|time| iso(&time))
 }
 
+/// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's algorithm).
+pub(crate) fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// A time in Unix ms as local ISO time.
+pub(crate) fn local_iso_ms(unix_ms: i64) -> Option<String> {
+    local_iso(unix_ms.saturating_mul(10_000).saturating_add(EPOCH_AS_FILETIME))
+}
+
 pub(crate) fn now_unix_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

@@ -4,18 +4,14 @@
 param(
     [int]$Days = 30,
     # The collectors' own PowerShell activity is left out, but only when it is exactly Vigil's:
-    # - SelfPowerShell + SelfTail: the exact command line Vigil starts its collectors with (event
-    #   400). Copying it only runs Vigil's own bootstrap; whatever script is fed to it is its own
-    #   script block (4104), judged below.
-    # - SelfHashes: SHA-256 of the exact text of Vigil's bootstrap and collector scripts (4104),
-    #   reassembled when Windows split it over several events. A mark inside some other script
-    #   no longer hides it.
-    #   The value of `$VigilMark` changes with every version; the rest must match exactly.
-    # - EarlierBefore: earlier versions' collectors (files from %TEMP%\vigil-scan, or scripts with
-    #   an earlier mark) are left out only when they ran before this version existed (events
-    #   cannot be backdated).
+    # - SelfHashes: SHA-256 of the exact command line after SelfPowerShell (event 400; quotes and
+    #   the value of `$VigilMark` aside) and of the exact text of the bootstrap and the scripts
+    #   (4104, reassembled when Windows split it over several events), of this version and the
+    #   previous ones. Copying the command line only runs Vigil's own bootstrap; whatever script
+    #   is fed to it is its own script block, judged by its own text.
+    # - EarlierBefore: the collectors of versions that ran them as files (%TEMP%\vigil-scan) are
+    #   left out only when they ran before that changed (events cannot be backdated).
     [string]$SelfPowerShell = '',
-    [string]$SelfTail = '',
     [string]$SelfHashes = '',
     [string]$EarlierBefore = ''
 )
@@ -47,19 +43,17 @@ function Test-OwnText {
 function Test-OwnCommand {
     # True when the command line is exactly the one Vigil starts its collectors with.
     param([string]$Cmd)
-    if (-not $SelfTail -or -not $SelfPowerShell) { return $false }
-    # The mark's value differs between Vigil versions; the bootstrap around it does not.
-    $markValue = "\`$VigilMark='VigilCollector-[0-9a-f]+'"
-    $c = ($Cmd.Replace('"', '').Trim()) -replace $markValue, "`$VigilMark=''"
-    $tail = $SelfTail.Replace('"', '') -replace $markValue, "`$VigilMark=''"
-    if (-not $c.EndsWith($tail, [StringComparison]::Ordinal)) { return $false }
-    $head = $c.Substring(0, $c.Length - $tail.Length).Trim()
-    return [string]::Equals($head, $SelfPowerShell.Replace('"', ''), [StringComparison]::OrdinalIgnoreCase)
+    if (-not $SelfPowerShell) { return $false }
+    $c = ($Cmd.Replace('"', '').Trim()) -replace "\`$VigilMark='VigilCollector-[0-9a-f]+'", "`$VigilMark=''"
+    if (-not $c.Contains("`$VigilMark=''")) { return $false }
+    $ps = $SelfPowerShell.Replace('"', '')
+    if (-not $c.StartsWith("$ps ", [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    return Test-OwnText $c.Substring($ps.Length).Trim()
 }
 
 function Test-Earlier {
-    # An earlier version's collector (run as a file, or a script carrying an earlier mark),
-    # from before this version existed.
+    # A collector of a version that ran them as files (or its script, by its mark), from before
+    # that changed.
     param([string]$Text, $Time)
     if (-not $earlierUntil -or -not $Text -or -not $Time) { return $false }
     if ($Time.ToUniversalTime() -ge $earlierUntil) { return $false }

@@ -1,7 +1,7 @@
 //! Reads the event logs, newest first.
 
 use crate::SysError;
-use crate::util::{EPOCH_AS_FILETIME, from_wide, local_iso, now_unix_ms};
+use crate::util::{from_wide, local_iso_ms, now_unix_ms};
 use crate::xml::parse_xml;
 use std::collections::HashMap;
 use std::path::Path;
@@ -295,6 +295,5 @@ pub fn local_time(unix_ms: i64) -> String {
     if unix_ms <= 0 {
         return String::new();
     }
-    let raw = unix_ms.saturating_mul(10_000).saturating_add(EPOCH_AS_FILETIME);
-    local_iso(raw).unwrap_or_default()
+    local_iso_ms(unix_ms).unwrap_or_default()
 }

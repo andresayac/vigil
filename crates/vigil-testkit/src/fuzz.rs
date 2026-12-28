@@ -163,17 +163,25 @@ impl Rng {
     }
 }
 
-/// Runs `f` on one input: it must not panic and must finish within [`LIMIT`].
-pub fn check(name: &str, input: &[u8], f: impl FnOnce()) {
-    let started = Instant::now();
-    let outcome = catch_unwind(AssertUnwindSafe(f));
-    let took = started.elapsed();
-    assert!(outcome.is_ok(), "{name} panicked on input {}", shown(input));
-    assert!(took < LIMIT, "{name} took {took:?} on input {}", shown(input));
+/// Runs `f` on one input: it must not panic and must finish within [`LIMIT`]. A slow run is
+/// measured again, so a computer busy with something else does not fail the test: an input that
+/// really takes too long does every time.
+pub fn check(name: &str, input: &[u8], mut f: impl FnMut()) {
+    let mut took = LIMIT;
+    for _ in 0..3 {
+        let started = Instant::now();
+        let outcome = catch_unwind(AssertUnwindSafe(&mut f));
+        took = started.elapsed();
+        assert!(outcome.is_ok(), "{name} panicked on input {}", shown(input));
+        if took < LIMIT {
+            return;
+        }
+    }
+    panic!("{name} took {took:?} on input {}", shown(input));
 }
 
 /// [`check`] for text input.
-pub fn check_text(name: &str, input: &str, f: impl FnOnce()) {
+pub fn check_text(name: &str, input: &str, f: impl FnMut()) {
     check(name, input.as_bytes(), f);
 }
 

@@ -17,14 +17,10 @@ use vigil_i18n::tr;
 pub(super) const SCRIPTS: &[(&str, &str)] = &[
     ("_common", include_str!("../../ps/_common.ps1")),
     ("events", include_str!("../../ps/events.ps1")),
-    ("system", include_str!("../../ps/system.ps1")),
 ];
 
 /// The line each collector uses to load the shared helpers; replaced by the helpers themselves.
 pub(super) const INCLUDE_LINE: &str = ". \"$PSScriptRoot\\_common.ps1\"";
-
-/// Separates the script from its input on PowerShell's standard input.
-const INPUT_SEPARATOR: &str = "<#VIGIL-INPUT#>";
 
 /// The marker in front of a collector's result on its standard output.
 const RESULT_MARKER: &[u8] = b"VIGIL-JSON:";
@@ -63,25 +59,19 @@ pub(super) fn collector_text(script: &str) -> Result<String, String> {
     Ok(format!("# {}\n{}", self_mark(), body.replacen(INCLUDE_LINE, common, 1)))
 }
 
-/// The `-Command` that runs a collector from standard input: the script (ASCII), then optionally
-/// its input lines (base64 of UTF-8, so no code page can alter a path). Named values arrive as
+/// The `-Command` that runs a collector from standard input (ASCII). Named values arrive as
 /// `PC_ARG_<name>` environment variables and become the script's parameters. Single quotes only:
 /// the text travels as one command-line argument.
 pub(super) fn bootstrap() -> String {
     format!(
-        "$VigilMark='{mark}';$t=[Console]::In.ReadToEnd();$k=$t.IndexOf('{sep}');$global:VigilInput=@();\
-         if($k -ge 0){{$b=$t.Substring($k+{len}).Trim();if($b){{$global:VigilInput=@([Text.Encoding]::UTF8.\
-         GetString([Convert]::FromBase64String($b)).Split([char]10)|Where-Object {{$_}})}};$t=$t.Substring(0,$k)}};\
-         $a=@{{}};Get-ChildItem Env:PC_ARG_* | ForEach-Object {{$a[$_.Name.Substring(7)]=$_.Value}};\
+        "$VigilMark='{mark}';$t=[Console]::In.ReadToEnd();$a=@{{}};\
+         Get-ChildItem Env:PC_ARG_* | ForEach-Object {{$a[$_.Name.Substring(7)]=$_.Value}};\
          $null=& ([scriptblock]::Create($t)) @a",
         mark = self_mark(),
-        sep = INPUT_SEPARATOR,
-        len = INPUT_SEPARATOR.len(),
     )
 }
 
-/// The arguments Vigil starts every collector with, after PowerShell's path: events.ps1 leaves
-/// out a PowerShell command line only when it is exactly this (quotes aside).
+/// The arguments Vigil starts every collector with, after PowerShell's path.
 const COLLECTOR_FLAGS: [&str; 6] = [
     "-NoLogo",
     "-NoProfile",
@@ -91,34 +81,47 @@ const COLLECTOR_FLAGS: [&str; 6] = [
     "-Command",
 ];
 
-/// The exact end of the collectors' command line: the flags and the bootstrap.
-pub(super) fn own_command_tail() -> String {
-    format!(" {} {}", COLLECTOR_FLAGS.join(" "), bootstrap())
-}
-
-/// SHA-256 (hex) of the exact text of the bootstrap and of every collector as PowerShell compiles
-/// it (line ends as LF, trailing blanks removed): events.ps1 leaves a script block out only when
-/// its whole text hashes to one of these.
-pub(super) fn own_script_hashes() -> Vec<String> {
+/// What events.ps1 leaves out as Vigil's own: SHA-256 (hex) of the collectors' exact command line
+/// (after PowerShell's path, with an empty mark) and of the exact text of the bootstrap and of
+/// every collector as PowerShell compiles it (line ends as LF, trailing blanks removed), and the
+/// same of the published versions whose events a log may still hold.
+pub(super) fn own_hashes() -> Vec<String> {
     let hash = |text: &str| {
         let normal = text.replace("\r\n", "\n");
         let digest = Sha256::digest(normal.trim_end().as_bytes());
         digest.iter().map(|b| format!("{b:02x}")).collect::<String>()
     };
-    let mut out = vec![hash(&bootstrap())];
+    let command = format!("{} {}", COLLECTOR_FLAGS.join(" "), bootstrap()).replace(&self_mark(), "");
+    let mut out = vec![hash(&command), hash(&bootstrap())];
     for (name, _) in SCRIPTS.iter().filter(|(name, _)| *name != "_common") {
         if let Ok(text) = collector_text(name) {
             out.push(hash(&text));
         }
     }
+    out.extend(PUBLISHED_HASHES.iter().map(|h| (*h).to_string()));
     out
 }
 
-/// Earlier versions' own collectors (script files from `%TEMP%\vigil-scan`, or scripts carrying
-/// an earlier version's mark, which no hash here can confirm) are left out only when they ran
-/// before this date. A program imitating them now is reported: events cannot be backdated. A
-/// release that changes a collector sets it to its own day.
-pub(super) const EARLIER_COLLECTORS_BEFORE: &str = "2026-12-28T00:00:00Z";
+/// [`own_hashes`] of the published versions, for the weeks their events stay in the log. When a
+/// release changes a script or the bootstrap, the ones of the release before it are added here
+/// (`cargo test -p vigil-scan --lib own_hashes -- --nocapture` at its tag prints them).
+const PUBLISHED_HASHES: [&str; 9] = [
+    // 2.6.0: command line, bootstrap, events, network, processes, services, signatures, system, tasks.
+    "bf8a3939deea050666c6ffbc463ac3bf167514eb4a792486d674d834358d1991",
+    "eddf3d34ce7f2c0a388ed595523202f46281f1f8d61107d9ef3a081a1ced55f3",
+    "160dd1451b9faba66f124e981e00ee3f4e89ccf3a6e3a5596d428d8559724616",
+    "65fcc164cbf7b0a1403b89dbcbc71f11ce4f1a413298a34cf998ea67c86d87c2",
+    "587da1aa58b7970d641f86ec12c93df7fe042e700300f660f09561d8807530c6",
+    "d2dc6636b7903d0dba0525df2a8a3f508996613826c648b95beb7e73c454d81f",
+    "924ddb1dfd7290abe7ad48fd2706fccb6d53d027ec97d0c78f6dcb1729efe409",
+    "31e382b57f2ee8005fa47639f131304dabe2e7906933bd0257ec51fb5b6ee28f",
+    "46daa8d765bb888cb3caadf5c3d8684be85f4959047d56672cbda1b7aae0774a",
+];
+
+/// The collectors of the versions that ran them as files, from `%TEMP%\vigil-scan`, are left out
+/// only when they ran before this date: a program imitating them now is reported, and events
+/// cannot be backdated.
+pub(super) const FILE_COLLECTORS_BEFORE: &str = "2026-11-24T00:00:00Z";
 
 /// The JSON of a collector's result: the last line of its standard output that starts with the
 /// marker. The result is one line, so the marker further along it is only text it quotes (a script
@@ -355,27 +358,18 @@ pub(crate) fn read_text(path: &Path) -> std::io::Result<String> {
     Ok(String::from_utf8_lossy(bytes).into_owned())
 }
 
-/// Runs one collector and returns the JSON it prints. The script and its input go through
-/// PowerShell's standard input and the result comes back on its standard output, so nothing is
-/// written to a folder: an elevated scan runs exactly the script built into Vigil, and its result
-/// cannot be swapped on the way. `params` become the script's named parameters (through
+/// Runs one collector and returns the JSON it prints. The script goes through PowerShell's
+/// standard input and the result comes back on its standard output, so nothing is written to a
+/// folder: an elevated scan runs exactly the script built into Vigil, and its result cannot be
+/// swapped on the way. `params` become the script's named parameters (through
 /// environment variables, never inside the script text).
 pub(super) fn run_collector(
     script: &str,
     params: &[(&str, String)],
-    input: Option<&str>,
     timeout: u64,
     cancel: &AtomicBool,
 ) -> Result<Value, String> {
-    use base64::Engine;
-    let mut payload = collector_text(script)?;
-    if let Some(input) = input {
-        payload.push('\n');
-        payload.push_str(INPUT_SEPARATOR);
-        payload.push('\n');
-        payload.push_str(&base64::engine::general_purpose::STANDARD.encode(input.as_bytes()));
-        payload.push('\n');
-    }
+    let payload = collector_text(script)?;
     let mut command = Command::new(powershell_path());
     // The child environment first: elevated, only what Windows reports (a `COR_PROFILER` DLL
     // named by the user's environment would otherwise load into this elevated PowerShell).

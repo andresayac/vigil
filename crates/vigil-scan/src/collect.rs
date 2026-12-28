@@ -1,11 +1,12 @@
 //! Inventory collection. Everything here is READ-ONLY: nothing in this module changes the system.
 //!
-//! The PowerShell collectors are embedded in the binary and handed to PowerShell through its
-//! standard input, their results read back from its standard output: nothing they run or produce
-//! ever sits in a folder the user can write (the scan usually runs elevated). The rest is read by
-//! Vigil itself: processes, services, tasks, network and signatures with the readers of `vigil-sys`
-//! (`live.rs`), startup entries, programs, browser extensions and configuration from the registry
-//! and the disk.
+//! Vigil reads the computer itself: processes, services, tasks, the network, signatures and the
+//! security state with the readers of `vigil-sys` that the pages also use (`live.rs`, `system.rs`),
+//! startup entries, programs, browser extensions and configuration from the registry and the disk.
+//! Only the event logs go through PowerShell (`powershell.rs`): the script is embedded in the
+//! binary and handed to PowerShell through its standard input, its result read back from its
+//! standard output, so nothing it runs or produces ever sits in a folder the user can write (the
+//! scan usually runs elevated).
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, mpsc};
@@ -70,12 +71,13 @@ mod autoruns;
 mod live;
 mod powershell;
 mod sysconfig;
+mod system;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use autoruns::{collect_autoruns, list_startup_files};
 pub(crate) use powershell::{ChildError, Finished, powershell_path, read_text, run_child};
-use powershell::{EARLIER_COLLECTORS_BEFORE, own_command_tail, own_script_hashes, run_collector};
+use powershell::{FILE_COLLECTORS_BEFORE, own_hashes, run_collector};
 pub(crate) use sysconfig::collect_sysconfig;
 
 /// Vigil runs with administrator rights.
@@ -83,15 +85,26 @@ pub(crate) fn is_admin() -> bool {
     vigil_sys::elevation::is_elevated()
 }
 
-// --------------------------------------------------------------------------- orchestration
-
-/// What a job may need besides the days: the shortcuts of the Startup folders (system.ps1 reads
-/// their targets).
-pub(crate) struct JobInput {
-    pub(crate) shortcuts: String,
+/// `null` instead of an empty text: what was not read is not an empty value.
+fn known(text: &str) -> Value {
+    if text.is_empty() { Value::Null } else { json!(text) }
 }
 
-type Job = fn(&JobInput, u32, &AtomicBool) -> Result<Value, String>;
+/// "start_pending" -> "Start Pending", "running" -> "Running".
+fn capitalized(words: &str) -> String {
+    let word = |w: &str| {
+        let mut chars = w.chars();
+        chars
+            .next()
+            .map(|c| c.to_uppercase().chain(chars).collect::<String>())
+            .unwrap_or_default()
+    };
+    words.split('_').map(word).collect::<Vec<_>>().join(" ")
+}
+
+// --------------------------------------------------------------------------- orchestration
+
+type Job = fn(u32, &AtomicBool) -> Result<Value, String>;
 
 fn job_label(name: &str) -> &'static str {
     match name {
@@ -111,34 +124,31 @@ fn job_label(name: &str) -> &'static str {
 
 fn jobs() -> Vec<(&'static str, Job)> {
     vec![
-        ("processes", |_, _, _| live::collect_processes()),
-        ("services", |_, _, _| live::collect_services()),
-        ("tasks", |_, _, _| live::collect_tasks()),
-        ("network", |_, _, _| live::collect_network()),
-        ("system", |input, _, cancel| {
-            run_collector("system", &[], Some(&input.shortcuts), 300, cancel)
-        }),
-        ("events", |_, days, cancel| {
+        ("processes", |_, _| live::collect_processes()),
+        ("services", |_, _| live::collect_services()),
+        ("tasks", |_, _| live::collect_tasks()),
+        ("network", |_, _| live::collect_network()),
+        ("system", |_, _| Ok(system::collect(&list_startup_files()))),
+        ("events", |days, cancel| {
             // The collectors' own PowerShell activity is left out only when it is exactly
-            // Vigil's: its exact command line, the exact text of its scripts (by hash), and
-            // earlier versions' file-based runs from before this version existed.
+            // Vigil's: its exact command line and the exact text of its scripts (by hash), and
+            // the versions that ran them as files, up to when that changed.
             let params = [
                 ("Days", days.to_string()),
                 ("SelfPowerShell", powershell_path().display().to_string()),
-                ("SelfTail", own_command_tail()),
-                ("SelfHashes", own_script_hashes().join(",")),
-                ("EarlierBefore", EARLIER_COLLECTORS_BEFORE.to_string()),
+                ("SelfHashes", own_hashes().join(",")),
+                ("EarlierBefore", FILE_COLLECTORS_BEFORE.to_string()),
             ];
-            run_collector("events", &params, None, 600, cancel)
+            run_collector("events", &params, 600, cancel)
         }),
-        ("autoruns", |_, _, _| Ok(Value::Array(collect_autoruns()))),
-        ("programs", |_, _, _| Ok(Value::Array(live::collect_programs()))),
-        ("extensions", |_, _, _| {
+        ("autoruns", |_, _| Ok(Value::Array(collect_autoruns()))),
+        ("programs", |_, _| Ok(Value::Array(live::collect_programs()))),
+        ("extensions", |_, _| {
             Ok(Value::Array(crate::browsers::inventory(is_admin())))
         }),
-        ("sysconfig", |_, _, _| Ok(collect_sysconfig())),
+        ("sysconfig", |_, _| Ok(collect_sysconfig())),
         // Hashes every driver file: its own job, so it runs next to the others.
-        ("vulnerable_drivers", |_, days, _| Ok(crate::vulndrv::collect(days))),
+        ("vulnerable_drivers", |days, _| Ok(crate::vulndrv::collect(days))),
     ]
 }
 
@@ -146,15 +156,6 @@ fn jobs() -> Vec<(&'static str, Job)> {
 pub(crate) fn collect_all(days: u32, progress: &dyn Fn(&str), cancel: &AtomicBool) -> Value {
     let days = days.max(1);
     let started = Local::now();
-    let lnk: Vec<String> = list_startup_files()
-        .into_iter()
-        .filter(|f| lower(f).ends_with(".lnk"))
-        .collect();
-    let input = JobInput {
-        shortcuts: lnk.join("\n"),
-    };
-    let input = &input;
-
     let jobs = jobs();
     let next = AtomicUsize::new(0);
     type Slot = Option<(Result<Value, String>, f64)>;
@@ -172,7 +173,7 @@ pub(crate) fn collect_all(days: u32, progress: &dyn Fn(&str), cancel: &AtomicBoo
                     let outcome = if cancel.load(Ordering::Relaxed) {
                         Err("cancelled".to_string())
                     } else {
-                        job(input, days, cancel)
+                        job(days, cancel)
                     };
                     let seconds = t0.elapsed().as_secs_f64();
                     let message = match &outcome {
@@ -255,17 +256,11 @@ pub(crate) fn collect_all(days: u32, progress: &dyn Fn(&str), cancel: &AtomicBoo
     if let (Some(map), Some(section)) = (sysconfig.as_object_mut(), data.get("vulnerable_drivers")) {
         map.insert(crate::vulndrv::SECTION.into(), section.clone());
     }
-    let system = whole("system", json!({}));
-    let is_admin_value = match system.get("is_admin") {
-        Some(value) => truthy(value),
-        None => is_admin(),
-    };
-
     json!({
         "meta": {
             "tool_version": env!("CARGO_PKG_VERSION"),
             "started": started.format("%Y-%m-%dT%H:%M:%S").to_string(),
-            "is_admin": is_admin_value,
+            "is_admin": is_admin(),
             "user": crate::ntpath::known("USERNAME"),
             "computer": crate::ntpath::known("COMPUTERNAME"),
             "userprofile": crate::ntpath::known("USERPROFILE"),
@@ -279,7 +274,7 @@ pub(crate) fn collect_all(days: u32, progress: &dyn Fn(&str), cancel: &AtomicBoo
         "drivers": section("services", "drivers"),
         "tasks": section("tasks", "tasks"),
         "network": whole("network", json!({})),
-        "system": system,
+        "system": whole("system", json!({})),
         "events": whole("events", json!({})),
         "autoruns": whole("autoruns", json!([])),
         "programs": whole("programs", json!([])),

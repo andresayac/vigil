@@ -103,6 +103,23 @@ fn collectors_are_composed_with_their_helpers_and_the_mark() {
     assert!(!boot.contains('"'), "one command-line argument: no double quotes");
 }
 
+const COMMAND_2_6: &str = "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \
+    $VigilMark='VigilCollector-0a77a6b10c22';$t=[Console]::In.ReadToEnd();$k=$t.IndexOf('<#VIGIL-INPUT#>');\
+    $global:VigilInput=@();if($k -ge 0){$b=$t.Substring($k+15).Trim();if($b){$global:VigilInput=@([Text.Encoding]::UTF8.\
+    GetString([Convert]::FromBase64String($b)).Split([char]10)|Where-Object {$_})};$t=$t.Substring(0,$k)};\
+    $a=@{};Get-ChildItem Env:PC_ARG_* | ForEach-Object {$a[$_.Name.Substring(7)]=$_.Value};\
+    $null=& ([scriptblock]::Create($t)) @a";
+
+/// Prints what the next release has to add to `PUBLISHED_HASHES` (with `--nocapture`).
+#[test]
+fn own_hashes_are_all_different() {
+    let hashes = own_hashes();
+    println!("{hashes:#?}");
+    let unique: std::collections::HashSet<&String> = hashes.iter().collect();
+    assert_eq!(unique.len(), hashes.len());
+    assert!(hashes.iter().all(|h| h.len() == 64));
+}
+
 /// The events collector leaves out only Vigil's exact command line and the exact text of its
 /// scripts: a forged mark, an extra command or another program is reported.
 #[cfg(windows)]
@@ -119,12 +136,15 @@ fn only_vigils_exact_powershell_is_left_out_of_the_events() {
     let ps = powershell_path().display().to_string();
     let boot = bootstrap();
     let mark = self_mark();
-    let system = collector_text("system").expect("system");
+    let script = collector_text("events").expect("events");
     let own = format!("\"{ps}\" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"{boot}\"");
     let cases: Vec<(&str, String, &str, &str)> = vec![
         // (kind, text, time, expected)
         ("cmd", own.clone(), "", "1"),
         ("cmd", own.replace(&mark, "VigilCollector-0123456789ab"), "", "1"),
+        // The command line of 2.6.0, still in the logs after an update.
+        ("cmd", format!("{ps} {COMMAND_2_6}"), "", "1"),
+        ("cmd", format!("{ps} {COMMAND_2_6};Invoke-Evil"), "", "0"),
         (
             "cmd",
             format!("{own} ; Start-Process C:\\Users\\jdoe\\evil.exe"),
@@ -147,9 +167,9 @@ fn only_vigils_exact_powershell_is_left_out_of_the_events() {
             "",
             "0",
         ),
-        ("text", system.clone(), "", "1"),
-        ("text", format!("{}\r\n", system.replace('\n', "\r\n")), "", "1"),
-        ("text", format!("{system}\nInvoke-Evil"), "", "0"),
+        ("text", script.clone(), "", "1"),
+        ("text", format!("{}\r\n", script.replace('\n', "\r\n")), "", "1"),
+        ("text", format!("{script}\nInvoke-Evil"), "", "0"),
         ("text", format!("# {mark}\nInvoke-Evil"), "", "0"),
         (
             "earlier",
@@ -177,10 +197,8 @@ fn only_vigils_exact_powershell_is_left_out_of_the_events() {
         ),
     ];
     // Every value travels in an environment variable: nothing from the test is in the script text.
-    let mut script = String::from(
-        "$SelfPowerShell = $env:PC_PS; $SelfTail = $env:PC_TAIL; $SelfHashes = $env:PC_HASHES; \
-         $EarlierBefore = $env:PC_EARLIER\n",
-    );
+    let mut script =
+        String::from("$SelfPowerShell = $env:PC_PS; $SelfHashes = $env:PC_HASHES; $EarlierBefore = $env:PC_EARLIER\n");
     script.push_str(block);
     script.push_str(
         "\nfor ($i = 0; $i -lt [int]$env:PC_N; $i++) {\n\
@@ -203,9 +221,8 @@ fn only_vigils_exact_powershell_is_left_out_of_the_events() {
             "& ([scriptblock]::Create([Console]::In.ReadToEnd()))",
         ])
         .env("PC_PS", &ps)
-        .env("PC_TAIL", own_command_tail())
-        .env("PC_HASHES", own_script_hashes().join(","))
-        .env("PC_EARLIER", EARLIER_COLLECTORS_BEFORE)
+        .env("PC_HASHES", own_hashes().join(","))
+        .env("PC_EARLIER", FILE_COLLECTORS_BEFORE)
         .env("PC_N", cases.len().to_string())
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped());
@@ -271,18 +288,5 @@ fn every_collector_runs_and_answers() {
     {
         let text = entry.to_string();
         assert!(!text.contains(&mark), "own activity listed");
-        assert!(!text.contains("VIGIL-INPUT"), "own activity listed");
     }
-}
-
-#[test]
-#[ignore = "starts PowerShell: run by hand"]
-fn a_collector_runs_from_standard_input_with_its_input() {
-    let cancel = AtomicBool::new(false);
-    // The shortcuts whose targets system.ps1 reads.
-    let shortcuts = "C:\\Vigil\\\u{e9}t\u{e9}-missing.lnk\nC:\\Vigil\\other.lnk";
-    let data = run_collector("system", &[], Some(shortcuts), 120, &cancel).expect("runs");
-    let read = list(data.at("shortcuts"));
-    assert_eq!(read.len(), 2, "{data}");
-    assert!(read[0].at("lnk").as_str().is_some_and(|p| p.contains('\u{e9}')));
 }

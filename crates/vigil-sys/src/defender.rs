@@ -15,10 +15,11 @@ use vigil_i18n::tr;
 
 use serde::{Deserialize, Serialize};
 
+use crate::SysError;
 use crate::folders::Folders;
 use crate::startup::expand;
 use crate::util::now_unix_ms;
-use crate::wmi::{Row, boolean, connect, int, list, query, text};
+use crate::wmi::{Row, boolean, cim_time_ms, connect, int, list, query, query_any, text};
 use crate::worker::{self, Com, NoAnswer};
 
 /// How long one read may take before the page is told Defender did not answer.
@@ -164,46 +165,6 @@ fn age(row: &Row, name: &str) -> Option<u32> {
 }
 
 // ------------------------------------------------------------------------------ pure helpers
-
-/// A CIM datetime (`yyyymmddHHMMSS.mmmmmmsUUU`, UUU = minutes from UTC) as Unix ms; 0 when empty
-/// or before 1971 (Defender writes year 1601 for "never").
-pub fn cim_time_ms(text: &str) -> i64 {
-    let t = text.trim();
-    let digits = |range: std::ops::Range<usize>| t.get(range).and_then(|s| s.parse::<i64>().ok());
-    let (Some(year), Some(month), Some(day), Some(hour), Some(minute), Some(second)) = (
-        digits(0..4),
-        digits(4..6),
-        digits(6..8),
-        digits(8..10),
-        digits(10..12),
-        digits(12..14),
-    ) else {
-        return 0;
-    };
-    if year < 1971 || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return 0;
-    }
-    let micros = digits(15..21).unwrap_or(0);
-    let offset = match (t.get(21..22), digits(22..25)) {
-        (Some("-"), Some(m)) => -m,
-        (Some("+"), Some(m)) => m,
-        _ => 0,
-    };
-    let days = days_from_civil(year, month, day);
-    let seconds = days * 86_400 + hour * 3600 + minute * 60 + second - offset * 60;
-    seconds * 1000 + micros / 1000
-}
-
-/// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's algorithm).
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = (month + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
 
 pub fn severity_key(id: i64) -> &'static str {
     match id {
@@ -533,22 +494,64 @@ pub fn assemble(
 
 // ------------------------------------------------------------------------------ live read
 
-/// Reads Defender's state now. Never fails as a whole: what could not be read is left out and
-/// `available` / `problem` say why.
-pub fn read() -> Protection {
+/// What Defender's own classes and Security Center answered, as they gave it. A part that could not
+/// be read says why.
+pub struct Answers {
+    /// `MSFT_MpComputerStatus`.
+    pub status: Result<Row, String>,
+    /// `MSFT_MpPreference`.
+    pub preference: Result<Row, String>,
+    /// `MSFT_MpThreat` and `MSFT_MpThreatDetection`.
+    pub threats: Result<Vec<Row>, String>,
+    pub detections: Result<Vec<Row>, String>,
+    /// `AntiVirusProduct`, Defender included.
+    pub antivirus: Result<Vec<Row>, String>,
+}
+
+impl Answers {
+    fn none(problem: &str) -> Self {
+        let row = || Err(problem.to_string());
+        let rows = || Err(problem.to_string());
+        Self {
+            status: row(),
+            preference: row(),
+            threats: rows(),
+            detections: rows(),
+            antivirus: rows(),
+        }
+    }
+}
+
+/// Asks Defender and Security Center now, with a time limit.
+pub fn answers() -> Answers {
     let answer = worker::run("vigil-defender", TIMEOUT, || {
         let _com = Com::multithreaded();
-        read_wmi()
+        ask()
     });
-    answer.unwrap_or_else(|error| match error {
-        NoAnswer::NotStarted(_) => unavailable(&tr!("could not start reading Microsoft Defender")),
-        _ => unavailable(&tr!("Microsoft Defender did not answer in time")),
+    answer.unwrap_or_else(|error| {
+        Answers::none(&match error {
+            NoAnswer::NotStarted(_) => tr!("could not start reading Microsoft Defender"),
+            _ => tr!("Microsoft Defender did not answer in time"),
+        })
     })
 }
 
-fn unavailable(problem: &str) -> Protection {
-    let mut out = assemble(None, None, &[], &[], None, &Folders::live(), now_unix_ms());
-    out.problem = problem.to_string();
+/// Reads Defender's state now. Never fails as a whole: what could not be read is left out and
+/// `available` / `problem` say why.
+pub fn read() -> Protection {
+    let found = answers();
+    let mut out = assemble(
+        found.status.as_ref().ok(),
+        found.preference.as_ref().ok(),
+        found.threats.as_deref().unwrap_or_default(),
+        found.detections.as_deref().unwrap_or_default(),
+        found.antivirus.as_deref().ok(),
+        &Folders::live(),
+        now_unix_ms(),
+    );
+    if let Err(problem) = found.status {
+        out.problem = problem;
+    }
     out
 }
 
@@ -580,7 +583,7 @@ const STATUS_PROPS: [&str; 26] = [
     "QuickScanOverdue",
     "FullScanOverdue",
 ];
-const PREFERENCE_PROPS: [&str; 8] = [
+const PREFERENCE_PROPS: [&str; 18] = [
     "MAPSReporting",
     "SubmitSamplesConsent",
     "PUAProtection",
@@ -589,6 +592,16 @@ const PREFERENCE_PROPS: [&str; 8] = [
     "ExclusionPath",
     "ExclusionProcess",
     "ExclusionExtension",
+    "ExclusionIpAddress",
+    "DisableRealtimeMonitoring",
+    "DisableBehaviorMonitoring",
+    "DisableIOAVProtection",
+    "DisableScriptScanning",
+    "DisableBlockAtFirstSeen",
+    "ThreatIDDefaultAction_Ids",
+    "ThreatIDDefaultAction_Actions",
+    "AttackSurfaceReductionRules_Ids",
+    "AttackSurfaceReductionRules_Actions",
 ];
 const THREAT_PROPS: [&str; 7] = [
     "ThreatID",
@@ -610,47 +623,32 @@ const DETECTION_PROPS: [&str; 7] = [
 ];
 const PRODUCT_PROPS: [&str; 3] = ["displayName", "productState", "pathToSignedProductExe"];
 
-fn read_wmi() -> Protection {
-    let folders = Folders::live();
-    let now = now_unix_ms();
-    let antivirus = connect(NS_SECURITY_CENTER)
-        .ok()
-        .and_then(|svc| query(&svc, "AntiVirusProduct", &PRODUCT_PROPS, 50).ok());
+fn ask() -> Answers {
+    let said = |error: SysError| error.to_string();
+    let antivirus =
+        connect(NS_SECURITY_CENTER).and_then(|center| query(&center, "AntiVirusProduct", &PRODUCT_PROPS, 50));
     let defender = match connect(NS_DEFENDER) {
-        Ok(svc) => svc,
+        Ok(services) => services,
         Err(error) => {
-            let mut out = assemble(None, None, &[], &[], antivirus.as_deref(), &folders, now);
-            out.problem = error.to_string();
-            return out;
+            return Answers {
+                antivirus: antivirus.map_err(said),
+                ..Answers::none(&error.to_string())
+            };
         }
     };
-    let status = match query(&defender, "MSFT_MpComputerStatus", &STATUS_PROPS, 1) {
-        Ok(rows) if !rows.is_empty() => rows.into_iter().next(),
-        Ok(_) => None,
-        Err(error) => {
-            let mut out = assemble(None, None, &[], &[], antivirus.as_deref(), &folders, now);
-            out.problem = error.to_string();
-            return out;
-        }
+    let one = |rows: Result<Vec<Row>, SysError>| match rows.map(|rows| rows.into_iter().next()) {
+        Ok(Some(row)) => Ok(row),
+        Ok(None) => Err(tr!("Microsoft Defender reported no status")),
+        Err(error) => Err(error.to_string()),
     };
-    let preference = query(&defender, "MSFT_MpPreference", &PREFERENCE_PROPS, 1)
-        .ok()
-        .and_then(|rows| rows.into_iter().next());
-    let threats = query(&defender, "MSFT_MpThreat", &THREAT_PROPS, MAX_THREATS * 4).unwrap_or_default();
-    let detections = query(&defender, "MSFT_MpThreatDetection", &DETECTION_PROPS, MAX_DETECTIONS).unwrap_or_default();
-    let mut out = assemble(
-        status.as_ref(),
-        preference.as_ref(),
-        &threats,
-        &detections,
-        antivirus.as_deref(),
-        &folders,
-        now,
-    );
-    if status.is_none() {
-        out.problem = tr!("Microsoft Defender reported no status");
+    Answers {
+        status: one(query(&defender, "MSFT_MpComputerStatus", &STATUS_PROPS, 1)),
+        // Older versions of Defender lack some of these.
+        preference: one(query_any(&defender, "MSFT_MpPreference", &PREFERENCE_PROPS, 1)),
+        threats: query(&defender, "MSFT_MpThreat", &THREAT_PROPS, MAX_THREATS * 4).map_err(said),
+        detections: query(&defender, "MSFT_MpThreatDetection", &DETECTION_PROPS, MAX_DETECTIONS).map_err(said),
+        antivirus: antivirus.map_err(said),
     }
-    out
 }
 
 #[cfg(test)]
