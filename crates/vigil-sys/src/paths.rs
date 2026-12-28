@@ -83,6 +83,26 @@ pub fn profile() -> Option<PathBuf> {
     DIR.get_or_init(|| known_folder(&FOLDERID_Profile)).clone()
 }
 
+/// The name of Vigil's folders. It must not change: settings, reports, the quarantine and what undoes
+/// each change are in them.
+pub const VIGIL_FOLDER: &str = "Vigil";
+
+/// The data folder of an elevated Vigil, only for administrators: `C:\ProgramData\Vigil`.
+pub fn vigil_data() -> PathBuf {
+    program_data().join(VIGIL_FOLDER)
+}
+
+/// The data folder of a Vigil without administrator rights: this user's `AppData\Local\Vigil`. Any
+/// program of the user can write there.
+pub fn vigil_local() -> Option<PathBuf> {
+    local_app_data().map(|local| local.join(VIGIL_FOLDER))
+}
+
+/// Where the command-line scan leaves its reports: `Vigil\reports` in this user's profile.
+pub fn vigil_reports() -> Option<PathBuf> {
+    profile().map(|home| home.join(VIGIL_FOLDER).join("reports"))
+}
+
 /// This user's Documents folder, wherever the user or OneDrive moved it.
 pub fn documents() -> Option<PathBuf> {
     static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
@@ -403,7 +423,7 @@ fn elevated() -> bool {
 pub fn private_temp() -> PathBuf {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
-        let dir = program_data().join("Vigil").join("temp");
+        let dir = vigil_data().join("temp");
         let usable = |dir: &PathBuf| {
             std::fs::symlink_metadata(dir).is_ok_and(|m| {
                 use std::os::windows::fs::MetadataExt;

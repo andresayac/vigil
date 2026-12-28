@@ -12,7 +12,7 @@ use vigil_i18n::tr;
 /// The folder in the user's own profile is not here: any program of the user can write there, and
 /// a guard over it would shelter what it plants.
 fn own_locations() -> Vec<String> {
-    let data = vigil_sys::paths::program_data().join(crate::datadir::APP_FOLDER);
+    let data = vigil_sys::paths::vigil_data();
     let mut out = vec![data.to_string_lossy().into_owned()];
     if let Ok(exe) = std::env::current_exe() {
         if let Some(folder) = exe.parent() {

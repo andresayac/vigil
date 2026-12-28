@@ -77,7 +77,7 @@ const NEVER_RECYCLE: [&str; 4] = ["pagefile.sys", "hiberfil.sys", "swapfile.sys"
 /// paths.
 fn vigil_folders(store: &Store) -> Vec<String> {
     let mut out = vec![store.root().to_path_buf()];
-    out.extend(vigil_sys::paths::local_app_data().map(|local| local.join(crate::datadir::APP_FOLDER)));
+    out.extend(vigil_sys::paths::vigil_local());
     let real: Vec<PathBuf> = out.iter().filter_map(|f| storage::resolved_path(f)).collect();
     out.extend(real);
     out.iter().map(|f| f.to_string_lossy().into_owned()).collect()

@@ -90,9 +90,6 @@ pub(crate) fn attach_console() {
 }
 
 fn parse(args: &[String]) -> Result<Option<Options>, String> {
-    let home = std::env::var_os("USERPROFILE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
     let mut options = Options {
         ai: "auto".into(),
         model: String::new(),
@@ -102,7 +99,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
         yes: false,
         redact: true,
         days: 30,
-        output: home.join("Vigil").join("reports"),
+        output: vigil_sys::paths::vigil_reports().unwrap_or_else(|| PathBuf::from("reports")),
         virustotal: false,
         open: false,
         format: None,

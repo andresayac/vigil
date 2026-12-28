@@ -28,15 +28,10 @@ pub fn default_folder() -> String {
         .unwrap_or_default()
 }
 
-/// This user's own Vigil folder (`AppData\Local\Vigil`), from Windows, not the environment.
-fn local_vigil() -> Option<PathBuf> {
-    vigil_sys::paths::local_app_data().map(|local| local.join("Vigil"))
-}
-
 /// Folders a search never enters: Vigil's own data folders.
 fn own_folders(st: &AppState) -> Vec<PathBuf> {
     let mut out = vec![st.root.clone()];
-    out.extend(local_vigil());
+    out.extend(vigil_sys::paths::vigil_local());
     out
 }
 

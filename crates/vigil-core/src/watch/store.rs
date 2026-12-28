@@ -37,7 +37,7 @@ const LOCK: &str = "watch.lock";
 /// [`Watcher`] (the AI tools); `None` when the watch has not run yet. An elevated copy adds the ones
 /// kept for administrators only, as the window does.
 pub fn saved_alerts(elevated: bool) -> Option<Vec<Alert>> {
-    let private = elevated.then(|| Store::new(vigil_sys::paths::program_data().join("Vigil").join("watch")));
+    let private = elevated.then(|| Store::new(vigil_sys::paths::vigil_data().join("watch")));
     alerts_of(Store::in_profile().as_ref(), private.as_ref())
 }
 

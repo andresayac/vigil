@@ -48,7 +48,7 @@ use crate::error::{ActionError, Result, fail, io_text};
 use crate::nofollow;
 use crate::store::{Record, Store};
 
-pub const APP_FOLDER: &str = "Vigil";
+pub use vigil_sys::paths::VIGIL_FOLDER as APP_FOLDER;
 const DATA_DIR_OWNER: &str = "S-1-5-32-544"; // Administrators
 const DATA_DIR_GRANTS: [&str; 2] = ["S-1-5-32-544", "S-1-5-18"]; // Administrators, SYSTEM
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
@@ -107,7 +107,7 @@ pub fn is_admin() -> bool {
 pub fn data_dir() -> Result<PathBuf> {
     if is_admin() {
         // From Windows, never `%ProgramData%`: the user's environment could redirect it.
-        let root = vigil_sys::paths::program_data().join(APP_FOLDER);
+        let root = vigil_sys::paths::vigil_data();
         match prepare_private_dir(&root, DATA_DIR_OWNER, &DATA_DIR_GRANTS) {
             Ok(moved) => {
                 if let Some(moved) = moved {

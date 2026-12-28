@@ -504,9 +504,7 @@ pub fn open_auto_report(st: &AppState, watcher: &crate::watch::Watcher) -> Resul
     let path = PathBuf::from(report);
     let own = st.scans_dir();
     let mut folders = vec![own.clone()];
-    if let Some(local) = vigil_sys::paths::local_app_data() {
-        folders.push(local.join("Vigil").join("scans"));
-    }
+    folders.extend(vigil_sys::paths::vigil_local().map(|local| local.join("scans")));
     crate::autoscan::check_report_path(&path, &folders)?;
     // An elevated copy reads a report the standard-user tray copy wrote in a folder any program of
     // this user can write to: it may look, but nothing is planned from it (a planted report could

@@ -82,17 +82,15 @@ pub fn newest_report() -> Option<(Analysis, PathBuf)> {
 
 /// Every saved scan report this user can read, oldest first (the name holds the time).
 pub fn saved_reports() -> Vec<PathBuf> {
-    let mut folders = Vec::new();
-    // The folders come from Windows, not from the environment (which the user controls).
-    folders.push(vigil_sys::paths::program_data().join("Vigil").join("scans"));
-    if let Some(local) = vigil_sys::paths::local_app_data() {
-        folders.push(local.join("Vigil").join("scans"));
-    }
-    if let Some(home) = vigil_sys::paths::profile() {
-        folders.push(home.join("Vigil").join("reports"));
-    }
+    use vigil_sys::paths;
+    let folders = [
+        Some(paths::vigil_data().join("scans")),
+        paths::vigil_local().map(|local| local.join("scans")),
+        paths::vigil_reports(),
+    ];
     let mut reports: Vec<PathBuf> = folders
         .iter()
+        .flatten()
         .filter_map(|dir| std::fs::read_dir(dir).ok())
         .flat_map(|entries| entries.filter_map(|e| e.ok().map(|e| e.path())))
         .filter(|p| {

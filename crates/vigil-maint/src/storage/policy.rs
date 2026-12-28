@@ -66,13 +66,13 @@ impl RootPolicy {
         ];
         allowed.extend(profile.clone());
         let mut protected: Vec<PathBuf> = vec![
-            program_data.join("Vigil"),
+            paths::vigil_data(),
             paths::program_files(),
             paths::program_files_x86(),
             paths::common_program_files(),
             paths::system_dir(),
         ];
-        protected.extend(paths::local_app_data().map(|local| local.join("Vigil")));
+        protected.extend(paths::vigil_local());
         protected.extend(profile.map(|p| p.join(r"AppData\Local\Vigil")));
         Self::new(&allowed, &protected)
     }
