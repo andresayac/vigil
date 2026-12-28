@@ -28,10 +28,6 @@ fn main() {
             );
             println!("collector timings (s): {}", raw["meta"]["timings"]);
             println!("administrator: {}", raw["meta"]["is_admin"]);
-            println!(
-                "paths filled from the kernel: {}",
-                raw["meta"]["paths_filled_from_kernel"]
-            );
             let stats = &analysis.stats;
             for key in [
                 "processes",

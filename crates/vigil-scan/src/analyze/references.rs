@@ -46,6 +46,7 @@ fn trigger_label(trigger: &Value) -> String {
         "Boot" => tr!("at startup"),
         "Daily" => tr!("daily"),
         "Weekly" => tr!("weekly"),
+        "Monthly" => tr!("monthly"),
         "Time" => tr!("scheduled"),
         "Event" => tr!("on an event"),
         "Idle" => tr!("when idle"),

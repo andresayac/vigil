@@ -3,7 +3,7 @@
 use crate::SysError;
 use crate::reliability::{ERROR_EVT_CHANNEL_NOT_FOUND, LogReader};
 use crate::util::now_unix_ms;
-use std::sync::mpsc;
+use crate::worker::{self, NoAnswer};
 use std::time::Duration;
 use vigil_i18n::tr;
 
@@ -15,18 +15,14 @@ use super::{DAY_MS, MAX_DAYS, RDP_AUTH_LOG, RDP_SESSION_LOG, SECURITY_LOG, Signi
 /// `timeout`. `is_public` says whether an address is on the internet.
 pub fn read(days: u32, timeout: Duration, is_public: fn(&str) -> bool) -> Result<Signins, SysError> {
     let days = days.clamp(1, MAX_DAYS);
-    let (tx, rx) = mpsc::channel();
-    std::thread::Builder::new()
-        .name("vigil-signins".into())
-        .spawn(move || {
-            let _ = tx.send(read_now(days, is_public));
-        })
-        .map_err(|e| SysError::new(tr!("could not start reading the event logs: {0}", e), 0))?;
-    match rx.recv_timeout(timeout) {
-        Ok(result) => Ok(result),
-        Err(mpsc::RecvTimeoutError::Timeout) => Err(SysError::new(tr!("the event logs did not answer in time"), 0)),
-        Err(mpsc::RecvTimeoutError::Disconnected) => Err(SysError::new(tr!("reading the event logs failed"), 0)),
-    }
+    worker::run("vigil-signins", timeout, move || read_now(days, is_public)).map_err(|error| {
+        let problem = match error {
+            NoAnswer::NotStarted(e) => tr!("could not start reading the event logs: {0}", e),
+            NoAnswer::Timeout => tr!("the event logs did not answer in time"),
+            NoAnswer::Failed => tr!("reading the event logs failed"),
+        };
+        SysError::new(problem, 0)
+    })
 }
 
 /// Successful sign-ins of people: at the computer, unlocks, Remote Desktop, cached credentials, and

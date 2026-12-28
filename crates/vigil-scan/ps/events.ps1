@@ -11,13 +11,13 @@ param(
     #   reassembled when Windows split it over several events. A mark inside some other script
     #   no longer hides it.
     #   The value of `$VigilMark` changes with every version; the rest must match exactly.
-    # - LegacyBefore: earlier versions' collectors (files from %TEMP%\vigil-scan, or scripts with
+    # - EarlierBefore: earlier versions' collectors (files from %TEMP%\vigil-scan, or scripts with
     #   an earlier mark) are left out only when they ran before this version existed (events
     #   cannot be backdated).
     [string]$SelfPowerShell = '',
     [string]$SelfTail = '',
     [string]$SelfHashes = '',
-    [string]$LegacyBefore = ''
+    [string]$EarlierBefore = ''
 )
 . "$PSScriptRoot\_common.ps1"
 
@@ -27,9 +27,9 @@ $r = @{ days = $Days }
 # <self-filter> (the tests run this block on its own)
 $selfHashSet = @{}
 foreach ($h in ($SelfHashes -split ',')) { if ($h) { $selfHashSet[$h.Trim().ToLowerInvariant()] = 1 } }
-$legacyUntil = $null
-if ($LegacyBefore) { try { $legacyUntil = [DateTime]::Parse($LegacyBefore, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal) } catch { } }
-$legacyCollector = '(?i)\\vigil-scan\\ps-[0-9a-f]{8,}\\(events|network|processes|services|signatures|system|tasks)\.ps1'
+$earlierUntil = $null
+if ($EarlierBefore) { try { $earlierUntil = [DateTime]::Parse($EarlierBefore, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal) } catch { } }
+$earlierCollector = '(?i)\\vigil-scan\\ps-[0-9a-f]{8,}\\(events|network|processes|services|signatures|system|tasks)\.ps1'
 
 function Test-OwnText {
     # True when the text is exactly one of Vigil's own scripts (line ends and trailing blanks
@@ -57,13 +57,13 @@ function Test-OwnCommand {
     return [string]::Equals($head, $SelfPowerShell.Replace('"', ''), [StringComparison]::OrdinalIgnoreCase)
 }
 
-function Test-Legacy {
+function Test-Earlier {
     # An earlier version's collector (run as a file, or a script carrying an earlier mark),
     # from before this version existed.
     param([string]$Text, $Time)
-    if (-not $legacyUntil -or -not $Text -or -not $Time) { return $false }
-    if ($Time.ToUniversalTime() -ge $legacyUntil) { return $false }
-    return ($Text -match $legacyCollector) -or $Text.StartsWith('# VigilCollector-', [StringComparison]::Ordinal)
+    if (-not $earlierUntil -or -not $Text -or -not $Time) { return $false }
+    if ($Time.ToUniversalTime() -ge $earlierUntil) { return $false }
+    return ($Text -match $earlierCollector) -or $Text.StartsWith('# VigilCollector-', [StringComparison]::Ordinal)
 }
 # </self-filter>
 
@@ -183,7 +183,7 @@ foreach ($e in @(Get-EventList -Filter @{ LogName = 'Windows PowerShell'; Id = 4
     $cmd = $m.Groups[1].Value.Trim()
     if (-not $cmd) { continue }
     if (Test-OwnCommand $cmd) { continue }
-    if (Test-Legacy $cmd $e.TimeCreated) { continue }
+    if (Test-Earlier $cmd $e.TimeCreated) { continue }
     $cmd = Limit-Text $cmd 8000
     if ($cmds.ContainsKey($cmd)) {
         $cmds[$cmd]['n'] = $cmds[$cmd]['n'] + 1
@@ -212,7 +212,7 @@ $r.ps_scriptblocks = @($blockEvents | ForEach-Object {
     if ($f['MessageNumber'] -ne '1') { return }
     $path = [string]$f['Path']
     $text = [string]$f['ScriptBlockText']
-    if ((Test-Legacy $path $_.TimeCreated) -or (Test-Legacy $text $_.TimeCreated)) { return }
+    if ((Test-Earlier $path $_.TimeCreated) -or (Test-Earlier $text $_.TimeCreated)) { return }
     $whole = $text
     $total = 0
     [void][int]::TryParse([string]$f['MessageTotal'], [ref]$total)

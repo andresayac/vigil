@@ -139,34 +139,34 @@ fn only_vigils_exact_powershell_is_left_out_of_the_events() {
         ("text", format!("{system}\nInvoke-Evil"), "", "0"),
         ("text", format!("# {mark}\nInvoke-Evil"), "", "0"),
         (
-            "legacy",
+            "earlier",
             "# VigilCollector-0123456789ab\nInvoke-Evil".into(),
-            "2026-11-30T10:00:00Z",
+            "2026-12-30T10:00:00Z",
             "0",
         ),
         (
-            "legacy",
+            "earlier",
             "# VigilCollector-0123456789ab\nInvoke-Evil".into(),
             "2026-11-20T10:00:00Z",
             "1",
         ),
         (
-            "legacy",
+            "earlier",
             r"C:\Users\jdoe\AppData\Local\Temp\vigil-scan\ps-0123456789abcdef\events.ps1".into(),
             "2026-11-20T10:00:00Z",
             "1",
         ),
         (
-            "legacy",
+            "earlier",
             r"C:\Users\jdoe\AppData\Local\Temp\vigil-scan\ps-0123456789abcdef\events.ps1".into(),
-            "2026-11-30T10:00:00Z",
+            "2026-12-30T10:00:00Z",
             "0",
         ),
     ];
     // Every value travels in an environment variable: nothing from the test is in the script text.
     let mut script = String::from(
         "$SelfPowerShell = $env:PC_PS; $SelfTail = $env:PC_TAIL; $SelfHashes = $env:PC_HASHES; \
-         $LegacyBefore = $env:PC_LEGACY\n",
+         $EarlierBefore = $env:PC_EARLIER\n",
     );
     script.push_str(block);
     script.push_str(
@@ -174,7 +174,7 @@ fn only_vigils_exact_powershell_is_left_out_of_the_events() {
          $kind = [Environment]::GetEnvironmentVariable(\"PC_K$i\"); $text = [Environment]::GetEnvironmentVariable(\"PC_T$i\")\n\
          $time = [Environment]::GetEnvironmentVariable(\"PC_W$i\")\n\
          $r = switch ($kind) { 'cmd' { Test-OwnCommand $text } 'text' { Test-OwnText $text } \
-         'legacy' { Test-Legacy $text ([DateTime]::Parse($time, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal)) } }\n\
+         'earlier' { Test-Earlier $text ([DateTime]::Parse($time, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal)) } }\n\
          if ($r) { 'R1' } else { 'R0' } }\n",
     );
     let mut command = Command::new(powershell_path());
@@ -192,7 +192,7 @@ fn only_vigils_exact_powershell_is_left_out_of_the_events() {
         .env("PC_PS", &ps)
         .env("PC_TAIL", own_command_tail())
         .env("PC_HASHES", own_script_hashes().join(","))
-        .env("PC_LEGACY", LEGACY_COLLECTORS_BEFORE)
+        .env("PC_EARLIER", EARLIER_COLLECTORS_BEFORE)
         .env("PC_N", cases.len().to_string())
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped());
@@ -275,8 +275,6 @@ fn a_collector_runs_from_standard_input_with_its_input() {
             .iter()
             .any(|f| f.at("path").as_str().is_some_and(|p| p.contains('\u{e9}')))
     );
-    let processes = run_collector("processes", &[], None, 120, &cancel).expect("runs");
-    assert!(!list(processes.at("processes")).is_empty());
 }
 
 #[test]

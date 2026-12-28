@@ -8,7 +8,6 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::mpsc;
 use std::time::Duration;
 use vigil_i18n::tr;
 
@@ -17,9 +16,7 @@ use windows::Win32::NetworkManagement::WindowsFirewall::{
     INetFwPolicy2, INetFwRule, INetFwRule2, NET_FW_ACTION, NET_FW_ACTION_ALLOW, NET_FW_PROFILE_TYPE2,
     NET_FW_PROFILE2_DOMAIN, NET_FW_PROFILE2_PRIVATE, NET_FW_PROFILE2_PUBLIC, NET_FW_RULE_DIR_OUT, NetFwPolicy2,
 };
-use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize, IDispatch,
-};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IDispatch};
 use windows::Win32::System::Ole::IEnumVARIANT;
 use windows::Win32::System::Variant::{VARIANT, VT_DISPATCH, VT_UNKNOWN, VariantClear};
 use windows::Win32::UI::Shell::SHLoadIndirectString;
@@ -28,6 +25,7 @@ use windows::core::{BSTR, Interface, PCWSTR};
 use crate::SysError;
 use crate::folders::Folders;
 use crate::util::{from_wide, wide};
+use crate::worker::{self, Com, NoAnswer};
 
 /// The description `firewall.block` gives the rules it creates.
 pub const VIGIL_DESCRIPTION: &str = "Created by Vigil";
@@ -378,35 +376,19 @@ pub fn summarize(rules: &[FirewallRule]) -> Summary {
 
 /// The profiles and every rule (with flags), read on a worker thread; gives up after `timeout`.
 pub fn read(timeout: Duration) -> Result<Firewall, SysError> {
-    let (tx, rx) = mpsc::channel();
-    std::thread::Builder::new()
-        .name("vigil-firewall".into())
-        .spawn(move || {
-            let _ = tx.send(read_now());
-        })
-        .map_err(|e| SysError::new(tr!("reading the firewall rules: {0}", e), 0))?;
-    let mut firewall = rx
-        .recv_timeout(timeout)
-        .map_err(|_| SysError::new(tr!("reading the firewall rules took too long"), 0))??;
+    let mut firewall = worker::run("vigil-firewall", timeout, read_now).map_err(|error| {
+        let problem = match error {
+            NoAnswer::NotStarted(e) => tr!("reading the firewall rules: {0}", e),
+            _ => tr!("reading the firewall rules took too long"),
+        };
+        SysError::new(problem, 0)
+    })??;
     analyze(&mut firewall, &Folders::live());
     Ok(firewall)
 }
 
-/// Balances a successful `CoInitializeEx` when dropped.
-struct ComScope(bool);
-
-impl Drop for ComScope {
-    fn drop(&mut self) {
-        if self.0 {
-            // SAFETY: balances the successful CoInitializeEx on this thread.
-            unsafe { CoUninitialize() };
-        }
-    }
-}
-
 fn read_now() -> Result<Firewall, SysError> {
-    // SAFETY: initializes COM for this worker thread; ComScope uninitializes it last.
-    let _com = ComScope(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok());
+    let _com = Com::multithreaded();
     // SAFETY: plain COM activation of the in-process firewall policy object.
     let policy: INetFwPolicy2 = unsafe { CoCreateInstance(&NetFwPolicy2, None, CLSCTX_INPROC_SERVER) }
         .map_err(|e| SysError::from_windows(&tr!("opening the firewall settings"), &e))?;

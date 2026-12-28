@@ -7,7 +7,6 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::mpsc;
 use std::time::Duration;
 use vigil_i18n::tr;
 
@@ -16,9 +15,7 @@ use windows::Win32::Foundation::{HLOCAL, LocalFree, SYSTEMTIME};
 use windows::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSidToSidW};
 use windows::Win32::Security::{LookupAccountNameW, PSID, SID_NAME_USE};
 use windows::Win32::Storage::FileSystem::SearchPathW;
-use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
-};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::TaskScheduler::{
     IRegisteredTask, ITaskFolder, ITaskService, TASK_ENUM_HIDDEN, TASK_STATE_DISABLED, TASK_STATE_QUEUED,
     TASK_STATE_READY, TASK_STATE_RUNNING, TaskScheduler,
@@ -31,6 +28,7 @@ use crate::SysError;
 use crate::process::lookup_account;
 use crate::startup::expand;
 use crate::util::{from_wide, hkcu_string, hklm_string, wide};
+use crate::worker::{self, Com, NoAnswer};
 use crate::xml::{Node, parse_xml};
 
 /// How long a listing may take before the page is told Task Scheduler did not answer.
@@ -144,18 +142,18 @@ pub struct TaskAction {
 /// Every scheduled task, sorted by path. Folders the account may not read are skipped. Runs on a
 /// worker thread and gives up after a timeout.
 pub fn list() -> Result<Vec<ScheduledTask>, SysError> {
-    let (tx, rx) = mpsc::channel();
-    std::thread::Builder::new()
-        .name("vigil-tasks".into())
-        .spawn(move || {
-            let _ = tx.send(read_all());
-        })
-        .map_err(|e| SysError::new(tr!("could not start reading scheduled tasks: {0}", e), 0))?;
-    match rx.recv_timeout(TIMEOUT) {
-        Ok(result) => result,
-        Err(mpsc::RecvTimeoutError::Timeout) => Err(SysError::new(tr!("Task Scheduler did not answer in time"), 0)),
-        Err(mpsc::RecvTimeoutError::Disconnected) => Err(SysError::new(tr!("reading scheduled tasks failed"), 0)),
-    }
+    worker::run("vigil-tasks", TIMEOUT, || {
+        let _com = Com::multithreaded();
+        read_library()
+    })
+    .unwrap_or_else(|error| {
+        let problem = match error {
+            NoAnswer::NotStarted(e) => tr!("could not start reading scheduled tasks: {0}", e),
+            NoAnswer::Timeout => tr!("Task Scheduler did not answer in time"),
+            NoAnswer::Failed => tr!("reading scheduled tasks failed"),
+        };
+        Err(SysError::new(problem, 0))
+    })
 }
 
 /// The XML definition of one task (`\Folder\Name`), exactly as Task Scheduler stores it: the text
@@ -163,25 +161,18 @@ pub fn list() -> Result<Vec<ScheduledTask>, SysError> {
 /// a timeout, like the listing.
 pub fn definition(path: &str) -> Result<String, SysError> {
     let path = path.to_string();
-    let (tx, rx) = mpsc::channel();
-    std::thread::Builder::new()
-        .name("vigil-task-xml".into())
-        .spawn(move || {
-            // SAFETY: COM for this worker thread only; balanced below when it succeeded.
-            let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
-            let result = read_definition(&path);
-            if initialized {
-                // SAFETY: balances the successful CoInitializeEx above; every interface was released.
-                unsafe { CoUninitialize() };
-            }
-            let _ = tx.send(result);
-        })
-        .map_err(|e| SysError::new(tr!("could not start reading the scheduled task: {0}", e), 0))?;
-    match rx.recv_timeout(TIMEOUT) {
-        Ok(result) => result,
-        Err(mpsc::RecvTimeoutError::Timeout) => Err(SysError::new(tr!("Task Scheduler did not answer in time"), 0)),
-        Err(mpsc::RecvTimeoutError::Disconnected) => Err(SysError::new(tr!("reading the scheduled task failed"), 0)),
-    }
+    worker::run("vigil-task-xml", TIMEOUT, move || {
+        let _com = Com::multithreaded();
+        read_definition(&path)
+    })
+    .unwrap_or_else(|error| {
+        let problem = match error {
+            NoAnswer::NotStarted(e) => tr!("could not start reading the scheduled task: {0}", e),
+            NoAnswer::Timeout => tr!("Task Scheduler did not answer in time"),
+            NoAnswer::Failed => tr!("reading the scheduled task failed"),
+        };
+        Err(SysError::new(problem, 0))
+    })
 }
 
 fn read_definition(path: &str) -> Result<String, SysError> {
@@ -265,17 +256,6 @@ pub fn file_actions(path: &str, xml: &str) -> FileActions {
         summary: summary.join("\n").trim().to_string(),
         programs,
     }
-}
-
-fn read_all() -> Result<Vec<ScheduledTask>, SysError> {
-    // SAFETY: COM for this worker thread only; balanced below when it succeeded.
-    let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
-    let result = read_library();
-    if initialized {
-        // SAFETY: balances the successful CoInitializeEx above; every interface was released.
-        unsafe { CoUninitialize() };
-    }
-    result
 }
 
 fn read_library() -> Result<Vec<ScheduledTask>, SysError> {
@@ -396,7 +376,7 @@ impl Reader {
         for action in &mut task.actions {
             action.program = match action.kind.as_str() {
                 "exec" => self.program(&action.command, &action.working_dir),
-                "com" => com_server(&action.class_id),
+                "com" => com_file(&action.class_id),
                 _ => String::new(),
             };
         }
@@ -495,23 +475,39 @@ fn search_path(name: &str) -> Option<String> {
     (written > 0 && (written as usize) < buffer.len()).then(|| from_wide(&buffer))
 }
 
-/// The DLL of a COM class (the user's registration first: it wins for that user's tasks).
-fn com_server(class_id: &str) -> String {
+/// What implements a COM class, as registered: the DLL it is loaded from or, for a class with its own
+/// process, that process's command line ("" when it is not registered). The user's registration wins
+/// over the computer's, as it does for that user's tasks; 32-bit classes come last.
+pub fn com_server(class_id: &str) -> String {
     let id = class_id.trim();
     if !(id.starts_with('{') && id.ends_with('}') && id.len() == 38) {
         return String::new();
     }
-    let user = hkcu_string(&format!(r"Software\Classes\CLSID\{id}\InprocServer32"), "");
-    let dll = if user.is_empty() {
-        hklm_string(&format!(r"SOFTWARE\Classes\CLSID\{id}\InprocServer32"), "")
-    } else {
-        user
-    };
-    let dll = expand(dll.trim().trim_matches('"'));
-    if dll.is_empty() || Path::new(&dll).is_absolute() {
-        return dll;
+    for classes in ["CLSID", r"Wow6432Node\CLSID"] {
+        for kind in ["InprocServer32", "LocalServer32"] {
+            let key = format!(r"Software\Classes\{classes}\{id}\{kind}");
+            let user = hkcu_string(&key, "");
+            let found = if user.is_empty() { hklm_string(&key, "") } else { user };
+            if !found.is_empty() {
+                return expand(&found);
+            }
+        }
     }
-    search_path(&dll).unwrap_or(dll)
+    String::new()
+}
+
+/// The file of a COM class: its DLL, or the program of its command line.
+fn com_file(class_id: &str) -> String {
+    let server = com_server(class_id);
+    let file = if server.to_ascii_lowercase().contains(".exe") {
+        crate::services::executable_of(&server)
+    } else {
+        server.trim().trim_matches('"').to_string()
+    };
+    if file.is_empty() || Path::new(&file).is_absolute() {
+        return file;
+    }
+    search_path(&file).unwrap_or(file)
 }
 
 /// "system", "service", "group" or "user" for an account (SID when known, else by name).

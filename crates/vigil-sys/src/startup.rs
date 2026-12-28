@@ -12,10 +12,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 use serde::Serialize;
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS};
 use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
-use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile,
-    STGM_READ,
-};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READ};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY, REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE,
     RegCloseKey, RegEnumValueW, RegOpenKeyExW, RegQueryInfoKeyW,
@@ -24,6 +21,7 @@ use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use windows::core::{Interface, PCWSTR, PWSTR};
 
 use crate::util::{filetime_to_unix_ms, from_wide, wide};
+use crate::worker::Com;
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_ONCE: &str = r"Software\Microsoft\Windows\CurrentVersion\RunOnce";
@@ -478,14 +476,8 @@ fn folder_command(path: &Path) -> (String, String) {
 
 /// The target and arguments of a shortcut (`.lnk`), read without running anything.
 pub fn shortcut_target(path: &Path) -> Option<(String, String)> {
-    // SAFETY: plain COM initialisation for this thread; balanced below when it succeeded.
-    let initialized = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
-    let result = read_shortcut(path);
-    if initialized {
-        // SAFETY: balances the successful CoInitializeEx above on the same thread.
-        unsafe { CoUninitialize() };
-    }
-    result
+    let _com = Com::apartment();
+    read_shortcut(path)
 }
 
 fn read_shortcut(path: &Path) -> Option<(String, String)> {
@@ -1033,9 +1025,8 @@ mod tests {
 
     /// Creates a shortcut for the folder test (test-only; Vigil never writes shortcuts).
     fn write_shortcut(path: &Path, target: &Path, arguments: &str) -> bool {
-        // SAFETY: COM for this test thread, balanced below.
-        let initialized = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
-        let made = (|| -> Option<()> {
+        let _com = Com::apartment();
+        (|| -> Option<()> {
             // SAFETY: creates the in-process Shell Link object.
             let link: IShellLinkW = unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER) }.ok()?;
             let target = wide(&target.display().to_string());
@@ -1051,11 +1042,6 @@ mod tests {
             unsafe { file.Save(PCWSTR(name.as_ptr()), true) }.ok()?;
             Some(())
         })()
-        .is_some();
-        if initialized {
-            // SAFETY: balances the CoInitializeEx above.
-            unsafe { CoUninitialize() };
-        }
-        made
+        .is_some()
     }
 }

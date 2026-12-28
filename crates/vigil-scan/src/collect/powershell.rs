@@ -17,12 +17,8 @@ use vigil_i18n::tr;
 pub(super) const SCRIPTS: &[(&str, &str)] = &[
     ("_common", include_str!("../../ps/_common.ps1")),
     ("events", include_str!("../../ps/events.ps1")),
-    ("network", include_str!("../../ps/network.ps1")),
-    ("processes", include_str!("../../ps/processes.ps1")),
-    ("services", include_str!("../../ps/services.ps1")),
     ("signatures", include_str!("../../ps/signatures.ps1")),
     ("system", include_str!("../../ps/system.ps1")),
-    ("tasks", include_str!("../../ps/tasks.ps1")),
 ];
 
 /// The line each collector uses to load the shared helpers; replaced by the helpers themselves.
@@ -122,7 +118,7 @@ pub(super) fn own_script_hashes() -> Vec<String> {
 /// Earlier versions' own collectors (script files from `%TEMP%\vigil-scan`, or scripts carrying
 /// an earlier version's mark, which no hash here can confirm) are left out only when they ran
 /// before this date. A program imitating them now is reported: events cannot be backdated.
-pub(super) const LEGACY_COLLECTORS_BEFORE: &str = "2026-11-24T00:00:00Z";
+pub(super) const EARLIER_COLLECTORS_BEFORE: &str = "2026-12-28T00:00:00Z";
 
 /// The JSON after the last result marker on a collector's standard output.
 pub(super) fn result_json(stdout: &[u8]) -> Option<&[u8]> {

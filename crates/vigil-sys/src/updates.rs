@@ -15,7 +15,6 @@
 //! [`finish`] turns that into grouped failures and plain hints; the app writes the texts.
 
 use std::collections::BTreeMap;
-use std::sync::mpsc;
 use std::time::Duration;
 use vigil_i18n::tr;
 
@@ -25,6 +24,7 @@ use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY};
 use crate::hooks::{Key, text};
 use crate::reliability::{LogReader, Record, iso_utc_ms, local_time};
 use crate::util::{hklm_dword, hklm_string, now_unix_ms};
+use crate::worker::{self, Com, NoAnswer};
 
 /// History entries kept (newest first).
 pub const MAX_HISTORY: usize = 200;
@@ -385,23 +385,14 @@ fn read_defender(u: &mut Updates) {
 /// The history from the Windows Update Agent (a local read; it never searches). Only called while
 /// the service runs, so the read does not start it.
 fn agent_history(max: usize) -> Result<Vec<UpdateEntry>, String> {
-    let (tx, rx) = mpsc::channel();
-    std::thread::Builder::new()
-        .name("vigil-updates".into())
-        .spawn(move || {
-            use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
-            // SAFETY: COM for this worker thread only; balanced below when it succeeded.
-            let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
-            let result = agent_history_now(max);
-            if initialized {
-                // SAFETY: balances the successful CoInitializeEx above; every interface was released.
-                unsafe { CoUninitialize() };
-            }
-            let _ = tx.send(result);
-        })
-        .map_err(|e| e.to_string())?;
-    rx.recv_timeout(AGENT_TIMEOUT)
-        .map_err(|_| tr!("Windows Update did not answer in time"))?
+    worker::run("vigil-updates", AGENT_TIMEOUT, move || {
+        let _com = Com::multithreaded();
+        agent_history_now(max)
+    })
+    .map_err(|error| match error {
+        NoAnswer::NotStarted(e) => e.to_string(),
+        _ => tr!("Windows Update did not answer in time"),
+    })?
 }
 
 fn agent_history_now(max: usize) -> Result<Vec<UpdateEntry>, String> {

@@ -10,7 +10,6 @@
 //! A standard user sees only their own jobs; an administrator can list every account's
 //! (`BG_JOB_ENUM_ALL_USERS`). The reader runs on its own COM thread and gives up after a timeout.
 
-use std::sync::mpsc;
 use std::time::Duration;
 use vigil_i18n::tr;
 
@@ -22,13 +21,12 @@ use windows::Win32::Networking::BackgroundIntelligentTransferService::{
     BG_JOB_STATE_TRANSFERRING, BG_JOB_STATE_TRANSIENT_ERROR, BG_JOB_TIMES, BG_JOB_TYPE_DOWNLOAD, BG_JOB_TYPE_UPLOAD,
     BackgroundCopyManager, IBackgroundCopyFile, IBackgroundCopyJob, IBackgroundCopyJob2, IBackgroundCopyManager,
 };
-use windows::Win32::System::Com::{
-    CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
-};
+use windows::Win32::System::Com::{CLSCTX_LOCAL_SERVER, CoCreateInstance, CoTaskMemFree};
 use windows::core::{Interface, PWSTR};
 
 use crate::error::SysError;
 use crate::util::filetime_to_unix_ms;
+use crate::worker::{self, Com, NoAnswer};
 
 /// How long BITS may take to list its jobs.
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -111,25 +109,18 @@ pub fn service_running() -> Option<bool> {
 /// The BITS jobs this account may see: every account's when `all_users` (needs administrator
 /// rights; falls back to this account's jobs when refused), otherwise this account's.
 pub fn list(all_users: bool) -> Result<BitsJobs, SysError> {
-    let (tx, rx) = mpsc::channel();
-    std::thread::Builder::new()
-        .name("vigil-bits".into())
-        .spawn(move || {
-            // SAFETY: COM for this worker thread only; balanced below when it succeeded.
-            let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
-            let result = read_all(all_users);
-            if initialized {
-                // SAFETY: balances the successful CoInitializeEx above; every interface was released.
-                unsafe { CoUninitialize() };
-            }
-            let _ = tx.send(result);
-        })
-        .map_err(|e| SysError::new(tr!("could not start reading BITS jobs: {0}", e), 0))?;
-    match rx.recv_timeout(TIMEOUT) {
-        Ok(result) => result,
-        Err(mpsc::RecvTimeoutError::Timeout) => Err(SysError::new(tr!("BITS did not answer in time"), 0)),
-        Err(mpsc::RecvTimeoutError::Disconnected) => Err(SysError::new(tr!("reading BITS jobs failed"), 0)),
-    }
+    worker::run("vigil-bits", TIMEOUT, move || {
+        let _com = Com::multithreaded();
+        read_all(all_users)
+    })
+    .unwrap_or_else(|error| {
+        let problem = match error {
+            NoAnswer::NotStarted(e) => tr!("could not start reading BITS jobs: {0}", e),
+            NoAnswer::Timeout => tr!("BITS did not answer in time"),
+            NoAnswer::Failed => tr!("reading BITS jobs failed"),
+        };
+        Err(SysError::new(problem, 0))
+    })
 }
 
 fn read_all(all_users: bool) -> Result<BitsJobs, SysError> {

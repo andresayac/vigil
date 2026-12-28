@@ -11,13 +11,13 @@
 //! rendered event XML, so they can be tested with recorded, fictitious events.
 
 use std::collections::BTreeMap;
-use std::sync::mpsc;
 use std::time::Duration;
 use vigil_i18n::tr;
 
 use serde::{Deserialize, Serialize};
 
 use crate::SysError;
+use crate::worker::{self, NoAnswer};
 
 mod codes;
 mod logs;
@@ -200,16 +200,12 @@ pub struct Hint {
 /// when allowed), on a worker thread that gives up after `timeout`.
 pub fn read(days: u32, timeout: Duration) -> Result<Reliability, SysError> {
     let days = days.clamp(1, MAX_DAYS);
-    let (tx, rx) = mpsc::channel();
-    std::thread::Builder::new()
-        .name("vigil-reliability".into())
-        .spawn(move || {
-            let _ = tx.send(read_now(days));
-        })
-        .map_err(|e| SysError::new(tr!("could not start reading the event logs: {0}", e), 0))?;
-    match rx.recv_timeout(timeout) {
-        Ok(result) => result,
-        Err(mpsc::RecvTimeoutError::Timeout) => Err(SysError::new(tr!("the event logs did not answer in time"), 0)),
-        Err(mpsc::RecvTimeoutError::Disconnected) => Err(SysError::new(tr!("reading the event logs failed"), 0)),
-    }
+    worker::run("vigil-reliability", timeout, move || read_now(days)).unwrap_or_else(|error| {
+        let problem = match error {
+            NoAnswer::NotStarted(e) => tr!("could not start reading the event logs: {0}", e),
+            NoAnswer::Timeout => tr!("the event logs did not answer in time"),
+            NoAnswer::Failed => tr!("reading the event logs failed"),
+        };
+        Err(SysError::new(problem, 0))
+    })
 }

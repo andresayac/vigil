@@ -2,8 +2,10 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use windows::Win32::Foundation::ERROR_MORE_DATA;
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_ROUTINE_FLAGS, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_EXPAND_SZ, REG_ROUTINE_FLAGS, REG_VALUE_TYPE, RRF_NOEXPAND,
+    RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegGetValueW,
 };
 use windows::core::PCWSTR;
 
@@ -56,29 +58,60 @@ fn reg_get(key: HKEY, subkey: &str, value: &str, flags: REG_ROUTINE_FLAGS, data:
     status.is_ok().then_some(size as usize)
 }
 
-/// A REG_SZ value under HKEY_LOCAL_MACHINE, trimmed ("" when missing).
+/// A string value under HKEY_LOCAL_MACHINE, trimmed and expanded ("" when missing).
 pub(crate) fn hklm_string(subkey: &str, value: &str) -> String {
     reg_string(HKEY_LOCAL_MACHINE, subkey, value)
 }
 
-/// A REG_SZ value under HKEY_CURRENT_USER, trimmed ("" when missing).
+/// A string value under HKEY_CURRENT_USER, trimmed and expanded ("" when missing).
 pub(crate) fn hkcu_string(subkey: &str, value: &str) -> String {
     reg_string(HKEY_CURRENT_USER, subkey, value)
 }
 
+/// Registry strings longer than this are not read.
+const MAX_STRING_BYTES: usize = 1024 * 1024;
+
 fn reg_string(key: HKEY, subkey: &str, value: &str) -> String {
+    let subkey = wide(subkey);
+    let value = wide(value);
     let mut data = vec![0u8; 1024];
-    match reg_get(key, subkey, value, RRF_RT_REG_SZ, &mut data) {
-        Some(size) => {
-            let units: Vec<u16> = data[..size.min(data.len())]
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|&pair| u16::from_le_bytes(pair))
-                .collect();
-            from_wide(&units).trim().to_string()
+    loop {
+        let mut size = data.len() as u32;
+        let mut kind = REG_VALUE_TYPE::default();
+        // SAFETY: the strings are NUL-terminated and outlive the call; `data` is writable for `size` bytes.
+        let status = unsafe {
+            RegGetValueW(
+                key,
+                PCWSTR(subkey.as_ptr()),
+                PCWSTR(value.as_ptr()),
+                RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND,
+                Some(&mut kind),
+                Some(data.as_mut_ptr().cast()),
+                Some(&mut size),
+            )
+        };
+        let size = size as usize;
+        if status == ERROR_MORE_DATA && size > data.len() && size <= MAX_STRING_BYTES {
+            data = vec![0u8; size];
+            continue;
         }
-        None => String::new(),
+        if status.is_err() {
+            return String::new();
+        }
+        let units: Vec<u16> = data[..size.min(data.len())]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&pair| u16::from_le_bytes(pair))
+            .collect();
+        let text = from_wide(&units).trim().to_string();
+        // Expanded with Windows' own folders, never with this process's environment, which the
+        // user's own environment can change.
+        return if kind == REG_EXPAND_SZ {
+            crate::paths::expand_known(&text).0
+        } else {
+            text
+        };
     }
 }
 

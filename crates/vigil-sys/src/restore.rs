@@ -6,12 +6,12 @@
 //! comes from the registry and needs none.
 
 use serde::{Deserialize, Serialize};
-use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY};
 
-use crate::defender::{self, Row, Val};
 use crate::hooks::{Key, text};
 use crate::util::hklm_dword;
+use crate::wmi::{self, Row, Val};
+use crate::worker::Com;
 
 /// What Vigil writes as the description of the restore points it makes ("Vigil", or
 /// "Vigil: <what the user typed>").
@@ -223,10 +223,9 @@ pub fn read(elevated: bool) -> RestoreState {
     if !elevated {
         return state;
     }
-    // SAFETY: COM for this thread only; balanced below when it succeeded.
-    let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
-    match defender::connect(r"ROOT\DEFAULT").and_then(|services| {
-        defender::query(
+    let _com = Com::multithreaded();
+    match wmi::connect(r"ROOT\DEFAULT").and_then(|services| {
+        wmi::query(
             &services,
             "SystemRestore",
             &["SequenceNumber", "Description", "RestorePointType", "CreationTime"],
@@ -242,22 +241,18 @@ pub fn read(elevated: bool) -> RestoreState {
         }
         Err(error) => state.problem = error.to_string(),
     }
-    if let Ok(services) = defender::connect(r"ROOT\CIMV2") {
-        let storage = defender::query(
+    if let Ok(services) = wmi::connect(r"ROOT\CIMV2") {
+        let storage = wmi::query(
             &services,
             "Win32_ShadowStorage",
             &["Volume", "UsedSpace", "AllocatedSpace", "MaxSpace"],
             64,
         );
-        let volumes = defender::query(&services, "Win32_Volume", &["DeviceID", "DriveLetter"], 128);
+        let volumes = wmi::query(&services, "Win32_Volume", &["DeviceID", "DriveLetter"], 128);
         if let (Ok(storage), Ok(volumes)) = (storage, volumes) {
             state.storage_readable = true;
             state.storage = storage_from(&storage, &volumes);
         }
-    }
-    if initialized {
-        // SAFETY: balances the successful CoInitializeEx above; every interface was released.
-        unsafe { CoUninitialize() };
     }
     state
 }

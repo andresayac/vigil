@@ -1,7 +1,8 @@
 //! Network endpoints (TCP and UDP, IPv4 and IPv6) with the process that owns each one.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::time::Duration;
 use vigil_i18n::tr;
 
 use serde::{Deserialize, Serialize};
@@ -15,6 +16,8 @@ use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 use crate::SysError;
 use crate::nt::{self, SystemProcesses};
 use crate::process::PathResolver;
+use crate::wmi;
+use crate::worker::{self, Com, NoAnswer};
 
 /// One TCP connection or listening socket, or one UDP endpoint.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -55,54 +58,8 @@ const TCP_STATES: [&str; 13] = [
     "DELETE_TCB",
 ];
 
-/// Every endpoint, IPv4 and IPv6, TCP and UDP.
-pub fn connections() -> Result<Vec<Connection>, SysError> {
-    let mut endpoints = Vec::new();
-    for row in table::<MIB_TCPROW_OWNER_PID>(Kind::Tcp, AF_INET.0 as u32)? {
-        let local = IpAddr::V4(ipv4(row.dwLocalAddr));
-        let remote = IpAddr::V4(ipv4(row.dwRemoteAddr));
-        endpoints.push(Endpoint::tcp(
-            row.dwOwningPid,
-            row.dwState,
-            local,
-            port(row.dwLocalPort),
-            remote,
-            port(row.dwRemotePort),
-        ));
-    }
-    for row in table::<MIB_TCP6ROW_OWNER_PID>(Kind::Tcp, AF_INET6.0 as u32)? {
-        let local = IpAddr::V6(Ipv6Addr::from(row.ucLocalAddr));
-        let remote = IpAddr::V6(Ipv6Addr::from(row.ucRemoteAddr));
-        endpoints.push(Endpoint::tcp(
-            row.dwOwningPid,
-            row.dwState,
-            local,
-            port(row.dwLocalPort),
-            remote,
-            port(row.dwRemotePort),
-        ));
-    }
-    for row in table::<MIB_UDPROW_OWNER_PID>(Kind::Udp, AF_INET.0 as u32)? {
-        endpoints.push(Endpoint::udp(
-            row.dwOwningPid,
-            IpAddr::V4(ipv4(row.dwLocalAddr)),
-            port(row.dwLocalPort),
-        ));
-    }
-    for row in table::<MIB_UDP6ROW_OWNER_PID>(Kind::Udp, AF_INET6.0 as u32)? {
-        endpoints.push(Endpoint::udp(
-            row.dwOwningPid,
-            IpAddr::V6(Ipv6Addr::from(row.ucLocalAddr)),
-            port(row.dwLocalPort),
-        ));
-    }
-    let names = process_names(&endpoints);
-    Ok(endpoints.into_iter().map(|e| e.into_connection(&names)).collect())
-}
-
-/// The listening TCP sockets (IPv4 and IPv6) with the name of the process that owns each one,
-/// read cheaply for the background watch: one kernel call for the names, no image paths.
-pub fn listening_tcp() -> Result<Vec<Connection>, SysError> {
+/// Every TCP connection and listening socket, IPv4 and IPv6.
+pub fn tcp_endpoints() -> Result<Vec<Endpoint>, SysError> {
     let mut endpoints = Vec::new();
     for row in table::<MIB_TCPROW_OWNER_PID>(Kind::Tcp, AF_INET.0 as u32)? {
         endpoints.push(Endpoint::tcp(
@@ -124,6 +81,41 @@ pub fn listening_tcp() -> Result<Vec<Connection>, SysError> {
             port(row.dwRemotePort),
         ));
     }
+    Ok(endpoints)
+}
+
+/// Every UDP endpoint, IPv4 and IPv6.
+pub fn udp_endpoints() -> Result<Vec<Endpoint>, SysError> {
+    let mut endpoints = Vec::new();
+    for row in table::<MIB_UDPROW_OWNER_PID>(Kind::Udp, AF_INET.0 as u32)? {
+        endpoints.push(Endpoint::udp(
+            row.dwOwningPid,
+            IpAddr::V4(ipv4(row.dwLocalAddr)),
+            port(row.dwLocalPort),
+        ));
+    }
+    for row in table::<MIB_UDP6ROW_OWNER_PID>(Kind::Udp, AF_INET6.0 as u32)? {
+        endpoints.push(Endpoint::udp(
+            row.dwOwningPid,
+            IpAddr::V6(Ipv6Addr::from(row.ucLocalAddr)),
+            port(row.dwLocalPort),
+        ));
+    }
+    Ok(endpoints)
+}
+
+/// Every endpoint, IPv4 and IPv6, TCP and UDP, with the process that owns it.
+pub fn connections() -> Result<Vec<Connection>, SysError> {
+    let mut endpoints = tcp_endpoints()?;
+    endpoints.extend(udp_endpoints()?);
+    let names = process_names(&endpoints);
+    Ok(endpoints.into_iter().map(|e| e.into_connection(&names)).collect())
+}
+
+/// The listening TCP sockets (IPv4 and IPv6) with the name of the process that owns each one,
+/// read cheaply for the background watch: one kernel call for the names, no image paths.
+pub fn listening_tcp() -> Result<Vec<Connection>, SysError> {
+    let mut endpoints = tcp_endpoints()?;
     endpoints.retain(|e| e.state == "LISTEN");
     let owners: HashSet<u32> = endpoints.iter().map(|e| e.pid).collect();
     let names: HashMap<u32, (String, String, i64)> = SystemProcesses::new()
@@ -141,6 +133,26 @@ pub fn listening_tcp() -> Result<Vec<Connection>, SysError> {
     Ok(endpoints.into_iter().map(|e| e.into_connection(&names)).collect())
 }
 
+/// The names in Windows' DNS cache, sorted and without repeats. Reads the cache only: nothing is
+/// looked up.
+pub fn dns_cache() -> Result<Vec<String>, SysError> {
+    let entries = worker::run("vigil-dns-cache", Duration::from_secs(20), || {
+        let _com = Com::multithreaded();
+        let services = wmi::connect(r"ROOT\StandardCimv2")?;
+        wmi::query(&services, "MSFT_DNSClientCache", &["Entry"], 50_000)
+    });
+    let rows = entries.unwrap_or_else(|error| {
+        let problem = match error {
+            NoAnswer::NotStarted(e) => tr!("could not start reading the DNS cache: {0}", e),
+            NoAnswer::Timeout => tr!("the DNS cache did not answer in time"),
+            NoAnswer::Failed => tr!("reading the DNS cache failed"),
+        };
+        Err(SysError::new(problem, 0))
+    })?;
+    let names: BTreeSet<String> = rows.iter().map(|row| wmi::text(row, "Entry")).collect();
+    Ok(names.into_iter().filter(|name| !name.is_empty()).collect())
+}
+
 /// The processes listening on TCP `port` where a connection to this computer's loopback address
 /// can land: the loopback address itself or any address, IPv4 (`v4`) and/or IPv6 (`v6`), dual-stack
 /// sockets included. Each is (PID, image path; empty when it cannot be read, as for HTTP.sys's
@@ -155,30 +167,11 @@ pub fn loopback_listeners(port: u16, v4: bool, v6: bool) -> Result<Vec<(u32, Str
         },
     };
     let mut owners: Vec<u32> = Vec::new();
-    let mut add = |pid: u32, state: u32, ip: IpAddr, raw_port: u32| {
-        if TCP_STATES.get(state as usize) == Some(&"LISTEN")
-            && self::port(raw_port) == port
-            && reaches(ip)
-            && !owners.contains(&pid)
-        {
-            owners.push(pid);
+    for endpoint in tcp_endpoints()? {
+        let (ip, listening_port) = endpoint.local;
+        if endpoint.state == "LISTEN" && listening_port == port && reaches(ip) && !owners.contains(&endpoint.pid) {
+            owners.push(endpoint.pid);
         }
-    };
-    for row in table::<MIB_TCPROW_OWNER_PID>(Kind::Tcp, AF_INET.0 as u32)? {
-        add(
-            row.dwOwningPid,
-            row.dwState,
-            IpAddr::V4(ipv4(row.dwLocalAddr)),
-            row.dwLocalPort,
-        );
-    }
-    for row in table::<MIB_TCP6ROW_OWNER_PID>(Kind::Tcp, AF_INET6.0 as u32)? {
-        add(
-            row.dwOwningPid,
-            row.dwState,
-            IpAddr::V6(Ipv6Addr::from(row.ucLocalAddr)),
-            row.dwLocalPort,
-        );
     }
     let paths = PathResolver::new();
     Ok(owners
@@ -190,17 +183,22 @@ pub fn loopback_listeners(port: u16, v4: bool, v6: bool) -> Result<Vec<(u32, Str
         .collect())
 }
 
-struct Endpoint {
-    pid: u32,
-    protocol: &'static str,
-    state: String,
-    local: (IpAddr, u16),
-    remote: Option<(IpAddr, u16)>,
+/// One end of a connection, or one listening socket.
+#[derive(Debug, Clone)]
+pub struct Endpoint {
+    pub pid: u32,
+    /// As in [`Connection::protocol`].
+    pub protocol: &'static str,
+    /// As in [`Connection::state`].
+    pub state: &'static str,
+    pub local: (IpAddr, u16),
+    /// `None` for listening sockets and UDP endpoints.
+    pub remote: Option<(IpAddr, u16)>,
 }
 
 impl Endpoint {
     fn tcp(pid: u32, state: u32, local: IpAddr, local_port: u16, remote: IpAddr, remote_port: u16) -> Self {
-        let state = TCP_STATES.get(state as usize).copied().unwrap_or("").to_string();
+        let state = TCP_STATES.get(state as usize).copied().unwrap_or("");
         let listening = state == "LISTEN" || (remote.is_unspecified() && remote_port == 0);
         Self {
             pid,
@@ -215,7 +213,7 @@ impl Endpoint {
         Self {
             pid,
             protocol: if local.is_ipv6() { "UDPv6" } else { "UDP" },
-            state: "LISTEN".to_string(),
+            state: "LISTEN",
             local: (local, local_port),
             remote: None,
         }
@@ -239,7 +237,7 @@ impl Endpoint {
             local: endpoint_text(self.local.0, self.local.1),
             remote,
             remote_ip,
-            state: self.state,
+            state: self.state.to_string(),
             public,
         }
     }

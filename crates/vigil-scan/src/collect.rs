@@ -2,9 +2,9 @@
 //!
 //! The PowerShell collectors are embedded in the binary and handed to PowerShell through its
 //! standard input, their results read back from its standard output: nothing they run or produce
-//! ever sits in a folder the user can write (the scan usually runs elevated). The rest (startup
-//! entries, programs, browser extensions, configuration) is read directly from the registry and
-//! the file system.
+//! ever sits in a folder the user can write (the scan usually runs elevated). The rest is read by
+//! Vigil itself: processes, services, tasks and network with the readers of `vigil-sys` (`live.rs`),
+//! startup entries, programs, browser extensions and configuration from the registry and the disk.
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -66,131 +66,9 @@ pub(crate) fn collect_signatures(paths: &[String], cancel: &AtomicBool) -> Resul
     Ok(results)
 }
 
-// --------------------------------------------------------------------------- process paths and privileges
-
-#[cfg(windows)]
-mod native {
-    use windows::Wdk::System::SystemInformation::{NtQuerySystemInformation, SYSTEM_INFORMATION_CLASS};
-    use windows::Win32::Storage::FileSystem::{GetLogicalDriveStringsW, QueryDosDeviceW};
-    use windows::Win32::UI::Shell::IsUserAnAdmin;
-    use windows::core::PCWSTR;
-
-    const SYSTEM_PROCESS_ID_INFORMATION: i32 = 0x58;
-
-    #[repr(C)]
-    struct RawUnicodeString {
-        length: u16,
-        maximum_length: u16,
-        buffer: usize,
-    }
-
-    #[repr(C)]
-    struct ProcessIdInformation {
-        process_id: usize,
-        image_name: RawUnicodeString,
-    }
-
-    pub(crate) fn is_admin() -> bool {
-        // SAFETY: no arguments; returns a BOOL.
-        unsafe { IsUserAnAdmin() }.as_bool()
-    }
-
-    /// Gets the image path of any process by PID without opening it. Win32_Process does not give a
-    /// non-privileged user the path of SYSTEM or elevated processes; this kernel query does.
-    pub(crate) struct PathResolver {
-        devices: Vec<(String, String)>,
-    }
-
-    impl PathResolver {
-        pub(crate) fn new() -> Self {
-            let mut drives = vec![0u16; 1024];
-            // SAFETY: the buffer is writable for its whole length.
-            let length = unsafe { GetLogicalDriveStringsW(Some(&mut drives)) } as usize;
-            let mut devices = Vec::new();
-            for drive in drives[..length.min(drives.len())].split(|&u| u == 0) {
-                let drive = String::from_utf16_lossy(drive);
-                let letter = drive.trim_end_matches('\\');
-                if letter.is_empty() {
-                    continue;
-                }
-                let name: Vec<u16> = letter.encode_utf16().chain(std::iter::once(0)).collect();
-                let mut target = vec![0u16; 1024];
-                // SAFETY: `name` is NUL-terminated; `target` is writable for its whole length.
-                let written = unsafe { QueryDosDeviceW(PCWSTR(name.as_ptr()), Some(&mut target)) };
-                if written > 0 {
-                    let end = target.iter().position(|&u| u == 0).unwrap_or(target.len());
-                    devices.push((
-                        format!("{}\\", String::from_utf16_lossy(&target[..end]).to_lowercase()),
-                        format!("{letter}\\"),
-                    ));
-                }
-            }
-            Self { devices }
-        }
-
-        pub(crate) fn path_for(&self, pid: i64) -> Option<String> {
-            if pid <= 4 {
-                return None;
-            }
-            let mut units = vec![0u16; 0x7FFF];
-            let mut info = ProcessIdInformation {
-                process_id: usize::try_from(pid).ok()?,
-                image_name: RawUnicodeString {
-                    length: 0,
-                    maximum_length: 0xFFFE,
-                    buffer: units.as_mut_ptr() as usize,
-                },
-            };
-            // SAFETY: `info` is a valid SYSTEM_PROCESS_ID_INFORMATION whose name buffer (`units`,
-            // 0xFFFE bytes) stays alive and writable for the duration of the call.
-            let status = unsafe {
-                NtQuerySystemInformation(
-                    SYSTEM_INFORMATION_CLASS(SYSTEM_PROCESS_ID_INFORMATION),
-                    (&mut info as *mut ProcessIdInformation).cast(),
-                    size_of::<ProcessIdInformation>() as u32,
-                    std::ptr::null_mut(),
-                )
-            };
-            let length = (info.image_name.length as usize / 2).min(units.len());
-            if status.0 < 0 || length == 0 {
-                return None;
-            }
-            let nt_path = String::from_utf16_lossy(&units[..length]);
-            let low = nt_path.to_lowercase();
-            for (device, letter) in &self.devices {
-                if low.starts_with(device.as_str()) {
-                    return Some(format!(
-                        "{letter}{}",
-                        crate::lenient::skip(&nt_path, device.chars().count())
-                    ));
-                }
-            }
-            // Processes without a file (Registry, Memory Compression...) or volumes without a drive letter.
-            nt_path.starts_with('\\').then_some(nt_path)
-        }
-    }
-}
-
-#[cfg(not(windows))]
-mod native {
-    pub(crate) fn is_admin() -> bool {
-        false
-    }
-    pub(crate) struct PathResolver;
-    impl PathResolver {
-        pub(crate) fn new() -> Self {
-            Self
-        }
-        pub(crate) fn path_for(&self, _pid: i64) -> Option<String> {
-            None
-        }
-    }
-}
-
-pub(crate) use native::is_admin;
-
 mod autoruns;
 mod extensions;
+mod live;
 mod powershell;
 mod programs;
 mod sysconfig;
@@ -200,28 +78,13 @@ mod tests;
 pub(crate) use autoruns::{collect_autoruns, list_startup_files};
 pub(crate) use extensions::{collect_extensions, localized, read_json};
 pub(crate) use powershell::{ChildError, Finished, powershell_path, read_text, run_child};
-use powershell::{LEGACY_COLLECTORS_BEFORE, own_command_tail, own_script_hashes, run_collector};
+use powershell::{EARLIER_COLLECTORS_BEFORE, own_command_tail, own_script_hashes, run_collector};
 pub(crate) use programs::collect_programs;
 pub(crate) use sysconfig::collect_sysconfig;
 
-/// Fills in the path of processes that WMI hides from a non-privileged user.
-fn fill_process_paths(processes: &mut [Value]) -> usize {
-    let resolver = native::PathResolver::new();
-    let mut filled = 0;
-    for proc in processes.iter_mut() {
-        if truthy(proc.at("path")) {
-            continue;
-        }
-        let pid = crate::lenient::int_of(proc.at("pid"));
-        if let Some(path) = resolver.path_for(pid).filter(|p| !p.starts_with('\\'))
-            && let Some(map) = proc.as_object_mut()
-        {
-            map.insert("path".into(), json!(path));
-            map.insert("path_source".into(), json!("kernel"));
-            filled += 1;
-        }
-    }
-    filled
+/// Vigil runs with administrator rights.
+pub(crate) fn is_admin() -> bool {
+    vigil_sys::elevation::is_elevated()
 }
 
 // --------------------------------------------------------------------------- orchestration
@@ -252,16 +115,10 @@ fn job_label(name: &str) -> &'static str {
 
 fn jobs() -> Vec<(&'static str, Job)> {
     vec![
-        ("processes", |_, _, cancel| {
-            run_collector("processes", &[], None, 300, cancel)
-        }),
-        ("services", |_, _, cancel| {
-            run_collector("services", &[], None, 300, cancel)
-        }),
-        ("tasks", |_, _, cancel| run_collector("tasks", &[], None, 300, cancel)),
-        ("network", |_, _, cancel| {
-            run_collector("network", &[], None, 300, cancel)
-        }),
+        ("processes", |_, _, _| live::collect_processes()),
+        ("services", |_, _, _| live::collect_services()),
+        ("tasks", |_, _, _| live::collect_tasks()),
+        ("network", |_, _, _| live::collect_network()),
         ("system", |input, _, cancel| {
             run_collector("system", &[], Some(&input.shortcuts), 300, cancel)
         }),
@@ -274,7 +131,7 @@ fn jobs() -> Vec<(&'static str, Job)> {
                 ("SelfPowerShell", powershell_path().display().to_string()),
                 ("SelfTail", own_command_tail()),
                 ("SelfHashes", own_script_hashes().join(",")),
-                ("LegacyBefore", LEGACY_COLLECTORS_BEFORE.to_string()),
+                ("EarlierBefore", EARLIER_COLLECTORS_BEFORE.to_string()),
             ];
             run_collector("events", &params, None, 600, cancel)
         }),
@@ -400,8 +257,6 @@ pub(crate) fn collect_all(days: u32, progress: &dyn Fn(&str), cancel: &AtomicBoo
     if let (Some(map), Some(section)) = (sysconfig.as_object_mut(), data.get("vulnerable_drivers")) {
         map.insert(crate::vulndrv::SECTION.into(), section.clone());
     }
-    let mut processes = section("processes", "processes");
-    let filled = processes.as_array_mut().map_or(0, |list| fill_process_paths(list));
     let system = whole("system", json!({}));
     let is_admin_value = match system.get("is_admin") {
         Some(value) => truthy(value),
@@ -418,11 +273,10 @@ pub(crate) fn collect_all(days: u32, progress: &dyn Fn(&str), cancel: &AtomicBoo
             "userprofile": crate::ntpath::known("USERPROFILE"),
             "days": days,
             "timings": timings,
-            "paths_filled_from_kernel": filled,
             "self_pid": std::process::id(),
             "language": vigil_i18n::language(),
         },
-        "processes": processes,
+        "processes": section("processes", "processes"),
         "services": section("services", "services"),
         "drivers": section("services", "drivers"),
         "tasks": section("tasks", "tasks"),

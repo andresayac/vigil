@@ -12,6 +12,8 @@ mod fuzz_tests;
 mod nt;
 pub mod paths;
 mod util;
+mod wmi;
+mod worker;
 mod xml;
 
 pub mod accounts;

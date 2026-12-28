@@ -862,6 +862,25 @@ mod tests {
     }
 
     #[test]
+    fn registry_strings_are_read_whole_and_expanded_with_windows_folders() {
+        let scratch = Scratch::new("strings");
+        let long = format!(r"C:\{}\a.dll", "x".repeat(5000));
+        scratch.set("", "Long", REG_SZ, &sz(&long));
+        scratch.set("", "Expanded", REG_EXPAND_SZ, &sz(r"%SystemRoot%\System32\a.dll"));
+        scratch.set("", "Plain", REG_SZ, &sz(r"%SystemRoot%\a.dll"));
+        let read = |name: &str| crate::util::hkcu_string(&scratch.0, name);
+        assert_eq!(
+            read("Long"),
+            long,
+            "a long value is read whole, not taken for a missing one"
+        );
+        let expanded = format!(r"{}\System32\a.dll", crate::paths::windows_dir().display());
+        assert!(read("Expanded").eq_ignore_ascii_case(&expanded), "{}", read("Expanded"));
+        assert_eq!(read("Plain"), r"%SystemRoot%\a.dll");
+        assert_eq!(read("Missing"), "");
+    }
+
+    #[test]
     fn drivers_are_read_by_type() {
         let scratch = Scratch::new("drivers");
         scratch.set("tcpip", "Type", REG_DWORD, &1u32.to_le_bytes());

@@ -454,7 +454,12 @@ pub(crate) fn config_items(raw: &Value, aux: &Aux) -> (Vec<Item>, Map<String, Va
             extra,
         ));
     }
-    if lower(&str_of(cfg.at("smartscreen"))) == "off" || eq_num(cfg.at("smartscreen_policy"), 0.0) {
+    // A policy decides over the computer's own setting, whichever way it goes.
+    let smartscreen_off = match cfg.at("smartscreen_policy") {
+        Value::Null => lower(&str_of(cfg.at("smartscreen"))) == "off",
+        policy => eq_num(policy, 0.0),
+    };
+    if smartscreen_off {
         items.push(config(
             "smartscreen_disabled",
             tr!("SmartScreen turned off"),
