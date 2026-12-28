@@ -11,7 +11,7 @@ pub fn dumps(value: &Value) -> String {
     out
 }
 
-/// `json.dumps(value, indent=1)`: one space per level, "," at line ends.
+/// Indented JSON as records are stored: one space per level, "," at line ends.
 pub fn dumps_indent1(value: &Value) -> String {
     let mut out = String::new();
     write_indented(value, 0, &mut out);

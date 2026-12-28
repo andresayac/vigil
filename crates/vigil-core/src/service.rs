@@ -59,14 +59,6 @@ impl ActionOutcome {
     }
 }
 
-/// Ops a standard user may run even when the spec says administrator (they work on own processes).
-const USER_OPS: [&str; 4] = [
-    "process.suspend",
-    "process.resume",
-    "defender.scan_file",
-    "process.terminate",
-];
-
 /// A journal record as History shows it.
 pub fn record_json(record: &Record) -> Value {
     let mut value = record.as_value();
@@ -330,7 +322,7 @@ pub fn undo_prompt(steps: &[Record]) -> Prompt {
 }
 
 fn run_spec(st: &AppState, spec: ActionSpec, item: Option<String>, ui: &dyn Ui) -> Result<ActionOutcome, String> {
-    if spec.admin && !st.admin && !USER_OPS.contains(&spec.op.as_str()) {
+    if spec.admin && !st.admin {
         return Err(vigil_i18n::tr!(
             "This action needs administrator rights. Use “Restart as administrator” in the sidebar."
         ));

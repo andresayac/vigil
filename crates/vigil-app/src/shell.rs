@@ -323,7 +323,7 @@ impl Shell {
             shell.update = shell
                 .watcher
                 .as_ref()
-                .and_then(|w| vigil_core::version_check::offer(&w.store.load().update));
+                .and_then(|w| vigil_core::version_check::offered(w));
         }
         // The first-run welcome, once (not when a dialog was asked for on the command line).
         let welcome_shown = shell.watcher.as_ref().is_none_or(|w| w.settings().welcome_shown);
@@ -529,8 +529,7 @@ impl Shell {
             }
             Command::ToggleNotifications => {
                 if let Some(watcher) = &self.watcher {
-                    let paused = watcher.store.load().notifications_paused(vigil_core::watch::now_ms());
-                    watcher.pause_notifications(!paused);
+                    watcher.pause_notifications(!watcher.notifications_paused());
                 }
                 crate::platform::Tray::refresh();
             }
@@ -569,7 +568,7 @@ impl Shell {
         crate::win::hide(window);
         self.live.update(cx, |live, cx| live.set_visible(false, cx));
         if !settings.tray_notice_shown {
-            let _ = watcher.store.update(|file| file.settings.tray_notice_shown = true);
+            watcher.tray_notice_shown();
             let language = watcher.language();
             vigil_core::watch::in_language(&language, || {
                 crate::platform::notify(

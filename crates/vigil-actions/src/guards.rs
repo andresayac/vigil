@@ -8,9 +8,12 @@ use crate::signature::{is_microsoft_signed, signature_info};
 use serde_json::{Map, Value};
 use vigil_i18n::tr;
 
-/// Where Vigil itself runs from.
+/// Where Vigil itself runs from, and its administrators-only data folder (journal, quarantine).
+/// The folder in the user's own profile is not here: any program of the user can write there, and
+/// a guard over it would shelter what it plants.
 fn own_locations() -> Vec<String> {
-    let mut out = Vec::new();
+    let data = vigil_sys::paths::program_data().join(crate::datadir::APP_FOLDER);
+    let mut out = vec![data.to_string_lossy().into_owned()];
     if let Ok(exe) = std::env::current_exe() {
         if let Some(folder) = exe.parent() {
             out.push(folder.to_string_lossy().into_owned());

@@ -2450,6 +2450,9 @@ struct Location {
 pub struct Store {
     location: Location,
     lock: Mutex<()>,
+    /// The state as last read, until this copy changes it or sees that the other one did: the
+    /// window asks for it on every frame, which must not read the disk.
+    cache: Mutex<Option<Arc<WatchFile>>>,
 }
 
 /// The state as read, and whether it had to be rebuilt.
@@ -2477,6 +2480,7 @@ impl Store {
                 inside: None,
             },
             lock: Mutex::new(()),
+            cache: Mutex::new(None),
         }
     }
 
@@ -2492,6 +2496,7 @@ impl Store {
                 inside: Some(profile),
             },
             lock: Mutex::new(()),
+            cache: Mutex::new(None),
         })
     }
 
@@ -2559,19 +2564,44 @@ impl Store {
         }
     }
 
-    /// The saved state (defaults when it cannot be read; nothing is written).
-    pub fn load(&self) -> WatchFile {
+    fn try_load(&self) -> Result<WatchFile, String> {
         let _guard = self.guard();
-        self.open()
-            .map_err(|e| e.to_string())
-            .and_then(|dir| Self::read(&dir))
-            .map(|loaded| loaded.file)
-            .unwrap_or_default()
+        let dir = self.open().map_err(|e| e.to_string())?;
+        Ok(Self::read(&dir)?.file)
+    }
+
+    /// The saved state, read now (defaults when it cannot be read; nothing is written).
+    pub fn load(&self) -> WatchFile {
+        self.try_load().unwrap_or_default()
+    }
+
+    /// The saved state as last read (see [`Store::forget`]); one that could not be read is not kept.
+    pub fn current(&self) -> Arc<WatchFile> {
+        // Held while reading, so a change made meanwhile is forgotten after this, never before.
+        let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(file) = &*cache {
+            return Arc::clone(file);
+        }
+        match self.try_load() {
+            Ok(file) => Arc::clone(cache.insert(Arc::new(file))),
+            Err(_) => Arc::default(),
+        }
+    }
+
+    /// The next [`Store::current`] reads the file again: the other copy of Vigil changed it.
+    pub fn forget(&self) {
+        *self.cache.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     /// Changes the saved state; it is written only when something changed. A state that cannot
     /// be read (other than missing or damaged) is not overwritten.
     pub fn update<T>(&self, change: impl FnOnce(&mut WatchFile) -> T) -> Result<T, String> {
+        let result = self.update_file(change);
+        self.forget();
+        result
+    }
+
+    fn update_file<T>(&self, change: impl FnOnce(&mut WatchFile) -> T) -> Result<T, String> {
         let _guard = self.guard();
         let dir = self.open().map_err(|e| e.to_string())?;
         let _lock = dir.lock(LOCK, LOCK_WAIT).map_err(|e| e.to_string())?;
@@ -3080,7 +3110,7 @@ pub trait WatchHost: Send + Sync {
 }
 
 /// The tray menu's two changing texts, for the state in `file`: (watching, notifications).
-pub fn tray_texts(file: &WatchFile) -> (String, String) {
+fn tray_texts(file: &WatchFile) -> (String, String) {
     let watching = if file.settings.watching {
         tr!("Pause watching")
     } else {
@@ -3095,7 +3125,7 @@ pub fn tray_texts(file: &WatchFile) -> (String, String) {
 }
 
 pub struct Watcher {
-    pub store: Store,
+    pub(crate) store: Store,
     /// An elevated copy's own state in the administrators-only data folder: the whole baseline
     /// it compares with, and the alerts that quote what only administrators can read.
     private: OnceLock<Store>,
@@ -3154,9 +3184,9 @@ impl Watcher {
     /// Every alert this copy may show, newest first: the shared ones, plus the administrators-only
     /// ones for an elevated copy (whose own copies replace the user's file's, see [`merge_alerts`]).
     pub fn alerts(&self) -> Vec<Alert> {
-        let shared = self.store.load().alerts;
+        let shared = self.store.current().alerts.clone();
         match self.private_store() {
-            Some(private) => merge_alerts(shared, private.load().alerts),
+            Some(private) => merge_alerts(shared, private.current().alerts.clone()),
             None => shared,
         }
     }
@@ -3194,12 +3224,54 @@ impl Watcher {
     }
 
     pub fn settings(&self) -> WatchSettings {
-        self.store.load().settings
+        self.store.current().settings.clone()
+    }
+
+    /// Saves the settings the user chose. The two notices already shown keep their marks.
+    pub fn apply_settings(&self, settings: WatchSettings) -> Result<(), String> {
+        let resumed = self.store.update(|file| {
+            let resumed = settings.watching && !file.settings.watching;
+            file.settings = WatchSettings {
+                tray_notice_shown: file.settings.tray_notice_shown,
+                welcome_shown: file.settings.welcome_shown,
+                ..settings
+            };
+            resumed
+        })?;
+        if resumed {
+            self.check_soon();
+        }
+        Ok(())
+    }
+
+    /// The welcome was shown: it does not open by itself again.
+    pub fn welcome_shown(&self) {
+        let _ = self.store.update(|file| file.settings.welcome_shown = true);
+    }
+
+    /// The notice that Vigil stays in the tray was shown.
+    pub fn tray_notice_shown(&self) {
+        let _ = self.store.update(|file| file.settings.tray_notice_shown = true);
+    }
+
+    /// Notifications are paused now.
+    pub fn notifications_paused(&self) -> bool {
+        self.store.current().notifications_paused(now_ms())
+    }
+
+    /// When the check for a newer Vigil last ran (ms since 1970; 0: never).
+    pub fn last_update_check(&self) -> i64 {
+        self.store.current().update.last_check
+    }
+
+    /// The tray menu's two changing texts now: (watching, notifications).
+    pub fn tray_texts(&self) -> (String, String) {
+        tray_texts(&self.store.current())
     }
 
     /// The language alerts and the tray use ("" when none was chosen yet).
     pub fn language(&self) -> String {
-        self.store.load().language
+        self.store.current().language.clone()
     }
 
     /// Records the language the user chose (in this copy's Settings).
@@ -3217,7 +3289,7 @@ impl Watcher {
     }
 
     pub fn status(&self) -> Status {
-        let file = self.store.load();
+        let file = self.store.current();
         let alerts = self.alerts();
         let last = self.last_check.load(Ordering::Acquire);
         Status {
@@ -3240,7 +3312,7 @@ impl Watcher {
                 &file.auto_scan,
                 self.scan_running.load(Ordering::Acquire),
             ),
-            settings: file.settings,
+            settings: file.settings.clone(),
             error: self.error.lock().unwrap_or_else(PoisonError::into_inner).clone(),
         }
     }
@@ -3286,6 +3358,9 @@ impl Watcher {
             .map(|meta| (meta.len(), modified_ms(&meta)));
         let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         let changed = seen.is_some() && *seen != now;
+        if *seen != now {
+            self.store.forget();
+        }
         *seen = now;
         changed
     }
@@ -3338,7 +3413,7 @@ impl Watcher {
 
     /// The alerts to show now as one notification, after the settings, the pause and the rate limit.
     fn to_notify(&self, alerts: Vec<Alert>) -> Vec<Alert> {
-        let file = self.store.load();
+        let file = self.store.current();
         let mut limiter = self.limiter.lock().unwrap_or_else(PoisonError::into_inner);
         if file.notifications_paused(now_ms()) {
             limiter.clear();
@@ -4077,6 +4152,52 @@ mod tests {
         let all = Store::new(dir).load();
         assert_eq!(all.alerts.len(), 40, "every change kept");
         assert_eq!(all.next_id, 40);
+    }
+
+    #[test]
+    fn the_window_reads_the_state_once_until_it_changes() {
+        let temp = TempDir::new("current");
+        std::fs::create_dir_all(&temp.0).ok();
+        let dir = temp.0.join("watch");
+        let watcher = Watcher::new(Store::new(dir.clone()), false, false);
+        let first = watcher.store.current();
+        assert!(first.settings.watching);
+        assert!(Arc::ptr_eq(&first, &watcher.store.current()), "not read again");
+        // This copy's own changes show at once.
+        assert!(!watcher.set_watching(Some(false)));
+        assert!(!watcher.settings().watching && !watcher.status().watching);
+        // The other copy's show when the watch sees that the file changed.
+        assert!(!watcher.state_changed(), "the first look");
+        assert_eq!(watcher.status().unread, 0);
+        Store::new(dir)
+            .update(|file| {
+                file.settings.watching = true;
+                file.add_alerts(vec![some_alert("startup", "startup")], 5);
+            })
+            .expect("saved");
+        assert_eq!(watcher.status().unread, 0, "still the state it knew");
+        assert!(watcher.state_changed());
+        let status = watcher.status();
+        assert!(status.watching && status.unread == 1);
+        watcher.mark_read(None).expect("saved");
+        assert_eq!(watcher.status().unread, 0);
+    }
+
+    #[test]
+    fn settings_from_the_window_keep_the_notices_already_shown() {
+        let temp = TempDir::new("apply");
+        std::fs::create_dir_all(&temp.0).ok();
+        let watcher = Watcher::new(Store::new(temp.0.join("watch")), false, false);
+        watcher.welcome_shown();
+        watcher.tray_notice_shown();
+        watcher
+            .apply_settings(WatchSettings {
+                notify_ports: false,
+                ..WatchSettings::default()
+            })
+            .expect("saved");
+        let settings = watcher.settings();
+        assert!(settings.welcome_shown && settings.tray_notice_shown && !settings.notify_ports);
     }
 
     #[test]

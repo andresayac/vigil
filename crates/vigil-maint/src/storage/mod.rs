@@ -137,7 +137,7 @@ const DRIVE_CDROM: u32 = 5;
 const DRIVE_RAMDISK: u32 = 6;
 
 /// Hard drives and optical drives with their space (network drives, RAM disks and the floppy
-/// drive are left out, as psutil does). Drives that are not ready (empty card readers) too.
+/// drive are left out). Drives that are not ready (empty card readers) too.
 pub fn volumes() -> Vec<Volume> {
     let _quiet = NoErrorDialogs::new();
     let mut buffer = vec![0u16; 1024];

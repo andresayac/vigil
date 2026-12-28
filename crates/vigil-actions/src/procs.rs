@@ -185,7 +185,7 @@ pub struct Proc {
 }
 
 impl Proc {
-    /// `psutil.Process(pid)`: fails when no process has that PID.
+    /// The running process with this PID: fails when no process has that PID.
     pub fn get(pid: i64) -> Result<Proc> {
         let pid = u32::try_from(pid).map_err(|_| ActionError::new(tr!("the process is no longer running")))?;
         let row = list().into_iter().find(|p| p.pid == pid);

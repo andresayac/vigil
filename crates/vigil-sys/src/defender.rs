@@ -622,7 +622,7 @@ pub fn read() -> Protection {
 }
 
 fn unavailable(problem: &str) -> Protection {
-    let mut out = assemble(None, None, &[], &[], None, &Folders::from_env(), now_unix_ms());
+    let mut out = assemble(None, None, &[], &[], None, &Folders::live(), now_unix_ms());
     out.problem = problem.to_string();
     out
 }
@@ -697,7 +697,7 @@ fn read_all() -> Protection {
 }
 
 fn read_wmi() -> Protection {
-    let folders = Folders::from_env();
+    let folders = Folders::live();
     let now = now_unix_ms();
     let antivirus = connect(NS_SECURITY_CENTER)
         .ok()

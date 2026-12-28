@@ -53,7 +53,7 @@ impl RegData {
         matches!(self, Self::Int(n) if *n == number)
     }
 
-    /// `_as_text(value)`: lists joined with spaces, `None` empty, anything else `str()`.
+    /// The data as one text: lists joined with spaces, nothing for an empty value.
     pub(crate) fn as_text(&self) -> String {
         match self {
             Self::None => String::new(),

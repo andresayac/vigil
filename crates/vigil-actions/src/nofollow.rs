@@ -32,9 +32,11 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CreateFileW, DELETE, FILE_ACCESS_RIGHTS, FILE_ADD_FILE, FILE_ATTRIBUTE_DIRECTORY,
-    FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_OPEN_REPARSE_POINT, FILE_FULL_DIR_INFO, FILE_GENERIC_WRITE, FILE_LIST_DIRECTORY, FILE_NAME_NORMALIZED,
-    FILE_READ_ATTRIBUTES, FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FileDispositionInfo,
+    FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_FLAG_DELETE,
+    FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO,
+    FILE_DISPOSITION_INFO_EX, FILE_DISPOSITION_INFO_EX_FLAGS, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    FILE_FULL_DIR_INFO, FILE_GENERIC_WRITE, FILE_LIST_DIRECTORY, FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES,
+    FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FileDispositionInfo, FileDispositionInfoEx,
     FileFullDirectoryInfo, FileFullDirectoryRestartInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
     GetFinalPathNameByHandleW, GetLongPathNameW, OPEN_EXISTING, SYNCHRONIZE, SetFileInformationByHandle,
 };
@@ -169,6 +171,11 @@ pub(crate) fn is_dir(info: &BY_HANDLE_FILE_INFORMATION) -> bool {
     info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0
 }
 
+/// What identifies a file on this computer while it exists: its volume and its number there.
+pub(crate) fn identity(info: &BY_HANDLE_FILE_INFORMATION) -> (u32, u32, u32) {
+    (info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow)
+}
+
 /// The names in an open folder (opened with `FILE_LIST_DIRECTORY`) and their attributes, without
 /// `.` and `..`.
 pub(crate) fn entries(dir: &Handle) -> io::Result<Vec<(String, u32)>> {
@@ -278,6 +285,40 @@ pub(crate) fn delete_on_close(handle: HANDLE) -> io::Result<()> {
         )
     }
     .map_err(|e| os_error(&e))
+}
+
+/// Deletes an open file (opened with `DELETE`), read-only or not: its name is gone when this
+/// returns where the volume can do that (NTFS), else when the last handle closes.
+pub(crate) fn delete_open_file(file: &File) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    let handle = HANDLE(file.as_raw_handle());
+    let info = FILE_DISPOSITION_INFO_EX {
+        Flags: FILE_DISPOSITION_INFO_EX_FLAGS(
+            FILE_DISPOSITION_FLAG_DELETE.0
+                | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS.0
+                | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE.0,
+        ),
+    };
+    // SAFETY: the handle is open for the call; `info` outlives it.
+    let done = unsafe {
+        SetFileInformationByHandle(
+            handle,
+            FileDispositionInfoEx,
+            std::ptr::from_ref(&info).cast::<c_void>(),
+            size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
+        )
+    };
+    if done.is_ok() {
+        return Ok(());
+    }
+    // FAT volumes know only the older call, which refuses read-only files.
+    let mut permissions = file.metadata()?.permissions();
+    if permissions.readonly() {
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        let _ = file.set_permissions(permissions);
+    }
+    delete_on_close(handle)
 }
 
 /// `path` with short (8.3) names expanded and nothing else resolved: a junction keeps its name.

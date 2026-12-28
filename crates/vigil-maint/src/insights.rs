@@ -72,7 +72,7 @@ pub fn disks(hw: &Hardware) -> Vec<Insight> {
     let mut out = Vec::new();
     let mut known = false;
     for disk in &hw.disks {
-        let number = disk.number.map_or_else(|| "None".to_string(), |n| n.to_string());
+        let number = disk.number.map_or_else(|| "?".to_string(), |n| n.to_string());
         let model = disk
             .name
             .clone()
@@ -240,7 +240,8 @@ pub fn graphics(hw: &Hardware, today: Date) -> Vec<Insight> {
         let date = gpu.driver_date.as_deref();
         let age = age_days(date, today);
         let name = gpu.name.as_deref().filter(|n| !n.is_empty()).unwrap_or(vendor_name);
-        let shown = date.unwrap_or("None");
+        // Only shown with an age, which needs the date.
+        let shown = date.unwrap_or_default();
         match age {
             Some(age) if age > 365 => out.push(insight(
                 Level::Warn,
@@ -272,7 +273,7 @@ pub fn system(hw: &Hardware, uptime_seconds: f64, today: Date) -> Vec<Insight> {
         out.push(insight(
             Level::Info,
             "System",
-            tr!("The BIOS is from {0}.", bios_date.unwrap_or("None")),
+            tr!("The BIOS is from {0}.", bios_date.unwrap_or_default()),
             tr!(
                 "Check the motherboard maker's site: BIOS updates fix security and stability issues. Update only \
              on stable power."

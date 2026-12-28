@@ -127,6 +127,8 @@ fn process_spec(item: &Value, role: &Value, scan_started: Option<&str>) -> Actio
     .group("contain")
     .destructive()
     .irreversible()
+    // Anyone may end their own programs; Windows refuses the others.
+    .no_admin()
 }
 
 fn service_specs(role: &Value, driver: bool) -> Vec<ActionSpec> {

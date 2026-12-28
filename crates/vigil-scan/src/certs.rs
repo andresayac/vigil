@@ -171,7 +171,7 @@ const SERVER_AUTH: &str = "1.3.6.1.5.5.7.3.1";
 pub(crate) fn collect() -> Value {
     let stores = vigil_sys::certs::read();
     let program = vigil_sys::certs::root_program();
-    let computer = lower(&std::env::var("COMPUTERNAME").unwrap_or_default());
+    let computer = lower(&crate::ntpath::known("COMPUTERNAME"));
     let mut roots = Vec::new();
     let mut publishers = Vec::new();
     let mut in_program = 0usize;

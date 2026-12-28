@@ -74,7 +74,7 @@ fn target_text(rule: &FirewallRule) -> String {
 fn enable_warnings(rule: &FirewallRule) -> Vec<String> {
     let mut on = rule.clone();
     on.enabled = true;
-    vigil_sys::firewall::flags_for(&on, &Folders::from_env())
+    vigil_sys::firewall::flags_for(&on, &Folders::live())
         .iter()
         .filter_map(|flag| match flag.code {
             "open_public" => Some(tr!(

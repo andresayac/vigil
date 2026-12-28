@@ -762,7 +762,7 @@ fn list_startup(input: &Value) -> Result<Value, String> {
 }
 
 fn list_tasks(input: &Value) -> Result<Value, String> {
-    let mut list = vigil_sys::tasks::list().map_err(|e| e.to_string())?;
+    let mut list = crate::inspect::scheduled_tasks()?;
     if !arg_bool(input, "include_microsoft") {
         list.retain(|t| !t.microsoft);
     }

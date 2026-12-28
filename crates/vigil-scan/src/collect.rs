@@ -402,7 +402,7 @@ fn run_collector(
             &finished.stderr
         };
         let detail = String::from_utf8_lossy(detail);
-        let code = finished.code.map_or_else(|| "None".to_string(), |c| c.to_string());
+        let code = finished.code.map_or_else(|| "?".to_string(), |c| c.to_string());
         return Err(tr!(
             "{0}: no output (exit code {1}). {2}",
             script,
@@ -822,13 +822,9 @@ pub(crate) fn collect_programs() -> Vec<Value> {
 
 // --------------------------------------------------------------------------- browser extensions
 
-fn env(name: &str) -> String {
-    std::env::var(name).unwrap_or_default()
-}
-
 fn chromium_roots() -> Vec<(&'static str, String)> {
-    let local = env("LOCALAPPDATA");
-    let roaming = env("APPDATA");
+    let local = crate::ntpath::known("LOCALAPPDATA");
+    let roaming = crate::ntpath::known("APPDATA");
     vec![
         ("Chrome", join(&local, &[r"Google\Chrome\User Data"])),
         ("Edge", join(&local, &[r"Microsoft\Edge\User Data"])),
@@ -1023,7 +1019,7 @@ fn chromium_profile(browser: &str, profile_dir: &str) -> Vec<Value> {
 
 fn firefox_extensions() -> Vec<Value> {
     let mut out = Vec::new();
-    let root = join(&env("APPDATA"), &[r"Mozilla\Firefox\Profiles"]);
+    let root = join(&crate::ntpath::known("APPDATA"), &[r"Mozilla\Firefox\Profiles"]);
     for profile_dir in folder_entries(&root) {
         let Some(data @ Value::Object(_)) = read_json(&join(&profile_dir, &["extensions.json"]), 64 * 1024 * 1024)
         else {
@@ -1695,9 +1691,9 @@ pub(crate) fn collect_all(days: u32, progress: &dyn Fn(&str), cancel: &AtomicBoo
             "tool_version": env!("CARGO_PKG_VERSION"),
             "started": started.format("%Y-%m-%dT%H:%M:%S").to_string(),
             "is_admin": is_admin_value,
-            "user": env("USERNAME"),
-            "computer": env("COMPUTERNAME"),
-            "userprofile": env("USERPROFILE"),
+            "user": crate::ntpath::known("USERNAME"),
+            "computer": crate::ntpath::known("COMPUTERNAME"),
+            "userprofile": crate::ntpath::known("USERPROFILE"),
             "days": days,
             "timings": timings,
             "paths_filled_from_kernel": filled,

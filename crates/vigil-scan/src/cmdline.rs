@@ -166,7 +166,7 @@ impl ParsedCommand {
     }
 }
 
-/// `value or other` for optional strings (an empty string is falsy).
+/// The first text that is not empty.
 fn or_opt(value: Option<String>, other: Option<String>) -> Option<String> {
     match value {
         Some(v) if !v.is_empty() => Some(v),

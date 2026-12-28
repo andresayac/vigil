@@ -3,8 +3,9 @@
 use serde_json::{Map, Value};
 
 use crate::error::{ActionError, Result};
+use vigil_i18n::tr;
 
-/// Truthiness of a JSON value: `null`, `false`, `0`, `""`, `[]` and `{}` are false.
+/// Whether a JSON value counts as set: `null`, `false`, `0`, `""`, `[]` and `{}` do not.
 pub fn truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
@@ -42,15 +43,18 @@ impl<'a> Params<'a> {
         self.0.get(key).unwrap_or(&EMPTY)
     }
 
-    /// `params[key]` as text; a missing key is an error (the action cannot run without it).
+    /// The text of `key`; a missing key is an error (the action cannot run without it).
     pub fn req_str(&self, key: &str) -> Result<String> {
         match self.0.get(key) {
-            None => Err(ActionError::new(format!("unexpected error: KeyError: '{key}'"))),
+            None => Err(ActionError::new(tr!(
+                "the action is incomplete: it has no \"{0}\"",
+                key
+            ))),
             Some(value) => Ok(text_of(value)),
         }
     }
 
-    /// `params.get(key) or ""`.
+    /// The text of `key`; "" when it is missing or empty.
     pub fn str_or_empty(&self, key: &str) -> String {
         let value = self.get(key);
         if truthy(value) { text_of(value) } else { String::new() }
@@ -60,26 +64,22 @@ impl<'a> Params<'a> {
         truthy(self.get(key))
     }
 
-    /// `params.get(key, default)` as a boolean.
+    /// Whether `key` is set; `default` when it is missing.
     pub fn flag_or(&self, key: &str, default: bool) -> bool {
         self.0.get(key).map_or(default, truthy)
     }
 
-    /// `int(params[key])`.
+    /// The whole number of `key`; a missing key or another kind of value is an error.
     pub fn req_int(&self, key: &str) -> Result<i64> {
         let value = self
             .0
             .get(key)
-            .ok_or_else(|| ActionError::new(format!("unexpected error: KeyError: '{key}'")))?;
-        as_int(value).ok_or_else(|| {
-            ActionError::new(format!(
-                "unexpected error: ValueError: invalid literal for int(): {}",
-                text_of(value)
-            ))
-        })
+            .ok_or_else(|| ActionError::new(tr!("the action is incomplete: it has no \"{0}\"", key)))?;
+        as_int(value)
+            .ok_or_else(|| ActionError::new(tr!("the action's \"{0}\" is not a number: {1}", key, text_of(value))))
     }
 
-    /// `int(params.get(key, default))`.
+    /// The whole number of `key`; `default` when it is missing.
     pub fn int_or(&self, key: &str, default: i64) -> Result<i64> {
         match self.0.get(key) {
             None => Ok(default),

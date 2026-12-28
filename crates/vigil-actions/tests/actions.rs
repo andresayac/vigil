@@ -79,6 +79,45 @@ fn quarantined_id(outcome: &vigil_actions::Outcome) -> String {
 }
 
 #[test]
+fn quarantine_never_follows_a_link() {
+    let fx = Fixture::new();
+    let real = fx.tmp.path().join("real").join("deep");
+    fs::create_dir_all(&real).expect("folder");
+    fs::write(real.join("driver.sys"), b"MZ someone else's").expect("file");
+    common::junction(&fx.tmp.path().join("public"), &fx.tmp.path().join("real"));
+    let through = fx.tmp.path().join(r"public\deep\driver.sys");
+    let through = through.to_string_lossy().into_owned();
+    let refused = vigil_actions::quarantine_file(&through, &fx.store, "", false, false).expect_err("through a link");
+    assert!(refused.message().contains("link"), "{refused}");
+    assert!(
+        refused.message().contains(r"\real\deep\driver.sys"),
+        "it names the real file: {refused}"
+    );
+    assert_eq!(fs::read(real.join("driver.sys")).expect("kept"), b"MZ someone else's");
+    assert!(fx.store.quarantined().is_empty());
+    let blobs = fs::read_dir(fx.store.quarantine_dir()).map_or(0, Iterator::count);
+    assert_eq!(blobs, 0, "no copy left behind");
+    // The junction itself is not a file either.
+    let link = fx.tmp.path().join("public").to_string_lossy().into_owned();
+    assert!(vigil_actions::quarantine_file(&link, &fx.store, "", false, false).is_err());
+}
+
+#[test]
+fn quarantine_takes_read_only_files_and_any_spelling_of_the_path() {
+    let fx = Fixture::new();
+    let path = victim(&fx, "Read-Only É.exe", b"MZ read-only");
+    let mut permissions = fs::metadata(&path).expect("metadata").permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&path, permissions).expect("read-only");
+    // Startup entries spell paths as they like: other case, forward slashes, the long prefix.
+    let spelled = format!(r"\\?\{}", path.to_lowercase()).replace(r"\read", "/read");
+    let outcome = vigil_actions::quarantine_file(&spelled, &fx.store, "", false, false).expect("quarantine");
+    assert!(!std::path::Path::new(&path).exists(), "removed");
+    vigil_actions::restore_quarantined(&quarantined_id(&outcome), &fx.store).expect("restore");
+    assert_eq!(fs::read(&path).expect("restored"), b"MZ read-only");
+}
+
+#[test]
 fn restore_never_writes_through_a_link_and_recreates_missing_folders() {
     let fx = Fixture::new();
     let place = fx.tmp.path().join("place").join("deep");
@@ -264,6 +303,11 @@ fn guards() {
         format!(r"{windir}\System32\notepad.exe"),
         own,
         r"relative\file.exe".to_string(),
+        // The journal and the quarantine, whoever asks.
+        vigil_sys::paths::program_data()
+            .join(r"Vigil\quarantine\x.bin")
+            .to_string_lossy()
+            .into_owned(),
     ] {
         assert!(vigil_actions::guard_file(&path, false).is_err(), "{path}");
     }

@@ -13,11 +13,12 @@ use windows::Wdk::Storage::FileSystem::{FILE_CREATE, FILE_DIRECTORY_FILE, FILE_N
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Storage::FileSystem::{
     DELETE, FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_LIST_DIRECTORY,
-    FILE_READ_ATTRIBUTES, FILE_SHARE_MODE, FILE_TRAVERSE, MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW,
+    FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_TRAVERSE, FILE_WRITE_ATTRIBUTES,
+    MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW,
 };
 use windows::core::{HSTRING, PCWSTR};
 
-use crate::cmdline::{basename, dirname, normalize_path};
+use crate::cmdline::{basename, dirname, normalize_path, normcase};
 use crate::engine::Outcome;
 use crate::error::{ActionError, Result, fail, io_text};
 use crate::guards::guard_file;
@@ -27,7 +28,7 @@ use crate::procs;
 use crate::store::Store;
 use vigil_i18n::tr;
 
-/// Never change this key: files already in quarantine were masked with it and could not be restored.
+/// Never change this key: files already in quarantine are masked with it and could not be restored.
 static QKEY: LazyLock<[u8; 32]> = LazyLock::new(|| Sha256::digest(b"process-checker quarantine v1").into());
 const CHUNK: usize = 1024 * 1024;
 
@@ -43,21 +44,19 @@ pub fn mask(chunk: &[u8], offset: u64) -> Vec<u8> {
 }
 
 /// Copies through the mask; returns the SHA-256 of the plain content.
-fn copy_masked(src: &Path, dst: &Path, plain_input: bool) -> std::io::Result<String> {
-    let mut input = File::open(src)?;
+fn copy_masked(input: &mut File, dst: &Path) -> std::io::Result<String> {
     let mut output = File::create(dst)?;
     let mut digest = Sha256::new();
     let mut buffer = vec![0u8; CHUNK];
     let mut offset = 0u64;
     loop {
-        let read = read_full(&mut input, &mut buffer)?;
+        let read = read_full(input, &mut buffer)?;
         if read == 0 {
             break;
         }
         let chunk = &buffer[..read];
-        let out = mask(chunk, offset);
-        digest.update(if plain_input { chunk } else { &out[..] });
-        output.write_all(&out)?;
+        digest.update(chunk);
+        output.write_all(&mask(chunk, offset))?;
         offset += read as u64;
     }
     output.flush()?;
@@ -77,26 +76,86 @@ fn read_full(input: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
     Ok(filled)
 }
 
-fn delete_or_schedule(path: &str) -> std::io::Result<&'static str> {
-    if let Ok(meta) = fs::metadata(path) {
-        let mut permissions = meta.permissions();
-        if permissions.readonly() {
-            #[allow(clippy::permissions_set_readonly_false)]
-            permissions.set_readonly(false);
-            let _ = fs::set_permissions(path, permissions);
-        }
+/// The file to quarantine, open without delete sharing: nobody can replace it, rename it or swap a
+/// folder on the way to it while it is checked and copied.
+struct Source {
+    file: File,
+    /// Where it really is (long names, no links on the way).
+    path: String,
+    identity: (u32, u32, u32),
+}
+
+/// Opens the file at `path` as itself. One reached through a link (its own, or a folder's on the
+/// way) is refused: the user confirmed another path than the file that would be removed.
+fn open_source(path: &str) -> Result<Source> {
+    let gone = || ActionError::new(tr!("the file no longer exists"));
+    let handle =
+        nofollow::open_path(Path::new(path), FILE_GENERIC_READ, nofollow::SHARE_NO_DELETE).map_err(|e| {
+            match e.kind() {
+                std::io::ErrorKind::NotFound => gone(),
+                _ => ActionError::new(tr!("could not read the file: {0}", io_text(&e))),
+            }
+        })?;
+    let (real, identity) = checked_path(&handle, path)?;
+    Ok(Source {
+        file: handle.into_file(),
+        path: real,
+        identity,
+    })
+}
+
+/// The real path and the identity of an open file; refused when it is not a plain local file or
+/// not the one `path` names.
+fn checked_path(handle: &nofollow::Handle, path: &str) -> Result<(String, (u32, u32, u32))> {
+    let found =
+        nofollow::info(handle).map_err(|e| ActionError::new(tr!("could not read the file: {0}", io_text(&e))))?;
+    if nofollow::is_link(&found) {
+        return fail(tr!("{0} is a link or a cloud file and is not touched", path));
     }
-    match fs::remove_file(path) {
-        Ok(()) => Ok("removed"),
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-            let wide = HSTRING::from(path);
-            // SAFETY: `wide` outlives the call; a null target with DELAY_UNTIL_REBOOT schedules a delete.
-            match unsafe { MoveFileExW(&wide, PCWSTR::null(), MOVEFILE_DELAY_UNTIL_REBOOT) } {
-                Ok(()) => Ok("scheduled"),
-                Err(_) => Err(e),
+    if nofollow::is_dir(&found) {
+        return fail(tr!("the file no longer exists"));
+    }
+    let Some(real) = nofollow::final_path(handle.raw()) else {
+        return fail(tr!("the file is not on a drive of this computer: {0}", path));
+    };
+    if normcase(&real) != normcase(&nofollow::long_name(path)) {
+        return fail(tr!(
+            "{0} is reached through a link; the real file is {1}. Nothing was changed",
+            path,
+            real
+        ));
+    }
+    Ok((real, nofollow::identity(&found)))
+}
+
+/// Removes the file that was copied (the same one, not what may have taken its name since), or has
+/// Windows delete it at the next restart when it is in use.
+fn delete_or_schedule(path: &str, identity: (u32, u32, u32)) -> Result<&'static str> {
+    let failed = |e: &std::io::Error| ActionError::new(tr!("could not remove the original file: {0}", io_text(e)));
+    let share = FILE_SHARE_MODE(nofollow::SHARE_NO_DELETE.0 | FILE_SHARE_DELETE.0);
+    let access = DELETE | FILE_READ_ATTRIBUTES;
+    let handle = nofollow::open_path(Path::new(path), access | FILE_WRITE_ATTRIBUTES, share)
+        .or_else(|_| nofollow::open_path(Path::new(path), access, share));
+    let error = match handle {
+        Ok(handle) => {
+            if checked_path(&handle, path)?.1 != identity {
+                return fail(tr!("{0} was replaced meanwhile; it was not removed", path));
+            }
+            match nofollow::delete_open_file(&handle.into_file()) {
+                Ok(()) => return Ok("removed"),
+                Err(error) => error,
             }
         }
-        Err(e) => Err(e),
+        Err(error) => error,
+    };
+    if error.kind() != std::io::ErrorKind::PermissionDenied {
+        return Err(failed(&error));
+    }
+    let wide = HSTRING::from(path);
+    // SAFETY: `wide` outlives the call; a null target with DELAY_UNTIL_REBOOT schedules a delete.
+    match unsafe { MoveFileExW(&wide, PCWSTR::null(), MOVEFILE_DELAY_UNTIL_REBOOT) } {
+        Ok(()) => Ok("scheduled"),
+        Err(_) => Err(failed(&error)),
     }
 }
 
@@ -114,16 +173,18 @@ pub(crate) fn new_id() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
 
-/// Moves a file into quarantine (ending the processes that run it first when `kill`).
+/// Moves a file into quarantine (ending the processes that run it first when `kill`). The file is
+/// opened once and held: the guards judge where it really is, and what they judged is what is
+/// copied and removed.
 pub fn quarantine_file(path: &str, store: &Store, reason: &str, kill: bool, check_signature: bool) -> Result<Outcome> {
     let path = normalize_path(path);
-    guard_file(&path, check_signature)?;
-    if !Path::new(&path).is_file() {
-        return fail(tr!("the file no longer exists"));
-    }
+    // The text first, so nothing protected is even opened; then the real place of the open file.
+    guard_file(&path, false)?;
+    let mut source = open_source(&path)?;
+    guard_file(&source.path, check_signature)?;
     let mut killed = Vec::new();
     if kill {
-        let procs = procs::find_processes(Some(&path), &[], &[], None);
+        let procs = procs::find_processes(Some(&source.path), &[], &[], None);
         if !procs.is_empty() {
             let (done, failed) = procs::terminate(&procs, false);
             if !failed.is_empty() {
@@ -137,12 +198,13 @@ pub fn quarantine_file(path: &str, store: &Store, reason: &str, kill: bool, chec
     }
     let qid = new_id();
     let blob = store.quarantine_dir().join(format!("{qid}.bin"));
-    let meta = fs::metadata(&path).map_err(|e| ActionError::new(tr!("could not read the file: {0}", io_text(&e))))?;
-    let sha256 = match copy_masked(Path::new(&path), &blob, true) {
+    let read_error = |e: &std::io::Error| ActionError::new(tr!("could not read the file: {0}", io_text(e)));
+    let meta = source.file.metadata().map_err(|e| read_error(&e))?;
+    let sha256 = match copy_masked(&mut source.file, &blob) {
         Ok(hash) => hash,
         Err(e) => {
             let _ = fs::remove_file(&blob);
-            return fail(tr!("could not read the file: {0}", io_text(&e)));
+            return Err(read_error(&e));
         }
     };
     let (modified, created) = file_times(&meta);
@@ -151,11 +213,18 @@ pub fn quarantine_file(path: &str, store: &Store, reason: &str, kill: bool, chec
         "id": qid, "original_path": path, "name": name, "size": meta.len(), "sha256": sha256,
         "quarantined_at": now_iso(), "modified": modified, "created": created, "reason": reason,
     });
-    let state = match delete_or_schedule(&path) {
+    // Closed so it can be opened again for deletion: that open checks it is still the same file.
+    let Source {
+        file,
+        path: real,
+        identity,
+    } = source;
+    drop(file);
+    let state = match delete_or_schedule(&real, identity) {
         Ok(state) => state,
-        Err(e) => {
+        Err(error) => {
             let _ = fs::remove_file(&blob);
-            return fail(tr!("could not remove the original file: {0}", io_text(&e)));
+            return Err(error);
         }
     };
     if let Some(map) = record.as_object_mut() {
@@ -508,7 +577,7 @@ mod tests {
     }
 
     #[test]
-    fn key_is_the_vigil_2_key() {
+    fn the_key_never_changes() {
         assert_eq!(&QKEY[..4], &Sha256::digest(b"process-checker quarantine v1")[..4]);
         assert_eq!(mask(&[0, 0], 0), QKEY[..2].to_vec());
     }

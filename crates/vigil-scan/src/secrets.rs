@@ -744,10 +744,6 @@ pub(crate) struct Places {
     pub registry: bool,
 }
 
-fn env(name: &str) -> String {
-    std::env::var(name).unwrap_or_default()
-}
-
 /// PowerShell history files in a roaming AppData folder.
 fn history_files(roaming: &Path) -> Vec<PathBuf> {
     let folder = roaming.join(r"Microsoft\Windows\PowerShell\PSReadLine");
@@ -787,7 +783,7 @@ fn this_computer(elevated: bool) -> Places {
         registry: true,
         ..Places::default()
     };
-    let appdata = env("APPDATA");
+    let appdata = crate::ntpath::known("APPDATA");
     if !appdata.is_empty() {
         for file in history_files(Path::new(&appdata)) {
             places.histories.push((file, String::new()));
@@ -803,7 +799,7 @@ fn this_computer(elevated: bool) -> Places {
 
     let windir = crate::ntpath::WINDIR.clone();
     let system_drive = {
-        let d = env("SystemDrive");
+        let d = crate::ntpath::known("SystemDrive");
         if d.is_empty() { "C:".to_string() } else { d }
     };
     let win = Path::new(&windir);
@@ -828,7 +824,7 @@ fn this_computer(elevated: bool) -> Places {
         places.setup_files.push(drive.join(name));
     }
 
-    let program_data = env("ProgramData");
+    let program_data = crate::ntpath::known("ProgramData");
     if !program_data.is_empty() {
         places
             .gpp_roots
@@ -837,7 +833,7 @@ fn this_computer(elevated: bool) -> Places {
     places.gpp_roots.push(win.join(r"SYSVOL\domain\Policies"));
     places.gpp_roots.push(win.join(r"SYSVOL\sysvol"));
 
-    let profile = env("USERPROFILE");
+    let profile = crate::ntpath::known("USERPROFILE");
     if !profile.is_empty() {
         let home = PathBuf::from(&profile);
         places.user_roots.push((home.clone(), 0));

@@ -114,8 +114,8 @@ fn this_computer_names() -> &'static (Vec<String>, String) {
             .flat_map(|a| [a.name, a.full_name])
             .filter(|n| personal(n))
             .collect();
-        let domain = std::env::var("USERDOMAIN").unwrap_or_default();
-        let computer = std::env::var("COMPUTERNAME").unwrap_or_default();
+        let domain = crate::ntpath::known("USERDOMAIN");
+        let computer = crate::ntpath::known("COMPUTERNAME");
         let domain = if domain.eq_ignore_ascii_case(&computer) {
             String::new()
         } else {

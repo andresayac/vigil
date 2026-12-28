@@ -423,13 +423,10 @@ fn refresh_tip(hwnd: HWND) {
 /// The menu: Open Vigil, Pause / Resume watching, Pause / Resume notifications, New scan, Quit.
 /// Texts follow the watch's language.
 fn show_menu(hwnd: HWND) {
-    let file = SHARED
-        .get()
-        .and_then(|s| s.watcher.clone())
-        .map(|w| (w.store.load(), w.language()));
-    let (file, language) = file.unwrap_or_default();
+    let watcher = SHARED.get().and_then(|s| s.watcher.clone());
+    let language = watcher.as_ref().map(|w| w.language()).unwrap_or_default();
     let texts = watch::in_language(&language, || {
-        let (watching, notifications) = watch::tray_texts(&file);
+        let (watching, notifications) = watcher.as_ref().map(|w| w.tray_texts()).unwrap_or_default();
         [
             vigil_i18n::tr!("Open Vigil"),
             watching,

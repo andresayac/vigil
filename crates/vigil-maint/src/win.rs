@@ -322,7 +322,7 @@ pub(crate) fn final_path_exact(handle: HANDLE) -> Option<String> {
     })
 }
 
-/// `os.path.normcase` on Windows: forward slashes become backslashes, everything lower case.
+/// A path as Windows compares it: forward slashes become backslashes, everything lower case.
 pub(crate) fn normcase(path: &str) -> String {
     path.replace('/', "\\").to_lowercase()
 }

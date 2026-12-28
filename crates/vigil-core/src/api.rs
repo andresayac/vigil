@@ -509,7 +509,7 @@ pub fn process_icons(paths: Vec<String>) -> HashMap<String, String> {
 /// none). The path comes from the watch's own state and is checked first: the right name, directly
 /// in this copy's scans folder or the user's, a plain file in a plain folder.
 pub fn open_auto_report(st: &AppState, watcher: &crate::watch::Watcher) -> Result<Option<Value>, String> {
-    let report = watcher.store.load().auto_scan.report;
+    let report = watcher.store.current().auto_scan.report.clone();
     if report.is_empty() {
         return Ok(None);
     }

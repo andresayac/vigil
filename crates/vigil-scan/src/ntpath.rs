@@ -20,6 +20,24 @@ pub(crate) static WINDIR: LazyLock<String> = LazyLock::new(|| {
             .unwrap_or_else(|| r"C:\Windows".to_string())
     }
 });
+/// The value Windows itself gives for a folder, account or computer variable (`APPDATA`,
+/// `ProgramData`, `USERNAME`...); "" for one it does not know. Never from the environment, which any
+/// program of the user can change to point the scan away from what is really used.
+pub(crate) fn known(name: &str) -> String {
+    #[cfg(windows)]
+    {
+        vigil_sys::paths::known_variables()
+            .iter()
+            .find(|(known, _)| known.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.clone())
+            .unwrap_or_default()
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var(name).unwrap_or_default()
+    }
+}
+
 pub(crate) static SYSTEM32: LazyLock<String> = LazyLock::new(|| join(&WINDIR, &["System32"]));
 pub(crate) static SYSWOW64: LazyLock<String> = LazyLock::new(|| join(&WINDIR, &["SysWOW64"]));
 
@@ -69,7 +87,7 @@ pub(crate) fn isabs(s: &str) -> bool {
     (head.len() >= 3 && head[1] == ':' && head[2] == '\\') || (head.len() >= 2 && head[0] == '\\' && head[1] == '\\')
 }
 
-/// `ntpath.join(path, *paths)`.
+/// `path` followed by each of `paths` (an absolute one starts again).
 pub(crate) fn join(path: &str, paths: &[&str]) -> String {
     let (d, r, t) = splitroot(path);
     let (mut drive, mut root, mut tail) = (d.to_string(), r.to_string(), t.to_string());
@@ -102,7 +120,7 @@ pub(crate) fn join(path: &str, paths: &[&str]) -> String {
     format!("{drive}{root}{tail}")
 }
 
-/// `ntpath.normpath(path)`.
+/// The path with one kind of separator and no `.` or `..`.
 pub(crate) fn normpath(path: &str) -> String {
     let replaced = path.replace('/', "\\");
     let (drive, root, rest) = splitroot(&replaced);
@@ -131,7 +149,7 @@ pub(crate) fn normpath(path: &str) -> String {
     format!("{prefix}{}", comps.join("\\"))
 }
 
-/// `ntpath.split(path)`.
+/// The folder and the last component.
 pub(crate) fn split(p: &str) -> (String, &str) {
     let (d, r, rest) = splitroot(p);
     let i = rest.rfind(is_sep).map_or(0, |i| i + 1);
@@ -139,17 +157,17 @@ pub(crate) fn split(p: &str) -> (String, &str) {
     (format!("{d}{r}{}", head.trim_end_matches(is_sep)), tail)
 }
 
-/// `ntpath.basename(path)`.
+/// The last component.
 pub(crate) fn basename(p: &str) -> &str {
     split(p).1
 }
 
-/// `ntpath.dirname(path)`.
+/// The folder part.
 pub(crate) fn dirname(p: &str) -> String {
     split(p).0
 }
 
-/// `ntpath.splitext(path)`: `(root, ext)`; a leading dot of the file name is not an extension.
+/// The path without its extension, and the extension; a leading dot of the file name is not an extension.
 pub(crate) fn splitext(p: &str) -> (&str, &str) {
     let sep_index = p.rfind(is_sep).map(|i| i as isize).unwrap_or(-1);
     if let Some(dot_index) = p.rfind('.')
@@ -163,7 +181,7 @@ pub(crate) fn splitext(p: &str) -> (&str, &str) {
     (p, "")
 }
 
-/// The extension (`ntpath.splitext(p)[1]`).
+/// The extension, with its dot.
 pub(crate) fn ext(p: &str) -> &str {
     splitext(p).1
 }

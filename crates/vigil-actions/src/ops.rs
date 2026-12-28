@@ -1384,7 +1384,7 @@ fn op_restore_point(p: Params<'_>, _store: &Store, _id: &str) -> Result<Outcome>
 
 pub(crate) fn builtin() -> Vec<Builtin> {
     vec![
-        ("process.terminate", run_fn(op_process_terminate), None, false),
+        ("process.terminate", run_fn(op_process_terminate), None, true),
         (
             "process.suspend",
             run_fn(op_process_suspend),

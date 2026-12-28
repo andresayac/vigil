@@ -256,7 +256,11 @@ fn setting<'a>(text: &'a str, key: &str) -> Option<&'a str> {
 }
 
 fn env_path(var: &str, rest: &[&str]) -> Option<std::path::PathBuf> {
-    let mut path = std::path::PathBuf::from(std::env::var_os(var)?);
+    let base = crate::ntpath::known(var);
+    if base.is_empty() {
+        return None;
+    }
+    let mut path = std::path::PathBuf::from(base);
     for part in rest {
         path.push(part);
     }

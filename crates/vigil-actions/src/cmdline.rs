@@ -60,7 +60,7 @@ fn split_drive(path: &str) -> (&str, &str) {
     ("", path)
 }
 
-/// `ntpath.normpath`: one kind of separator, no `.` or `..` components, no doubled separators.
+/// A path as Windows writes it: one kind of separator, no `.` or `..` components, no doubled separators.
 pub fn normpath(path: &str) -> String {
     if path.is_empty() {
         return ".".to_string();
@@ -90,7 +90,7 @@ pub fn normpath(path: &str) -> String {
     if out.is_empty() { ".".to_string() } else { out }
 }
 
-/// `os.path.abspath`: relative paths are taken from the current folder.
+/// An absolute, normalized path: relative paths are taken from the current folder.
 pub fn abspath(path: &str) -> String {
     if is_abs(path) {
         return normpath(path);
@@ -105,7 +105,7 @@ pub fn abspath(path: &str) -> String {
     normpath(&format!("{cwd}\\{path}"))
 }
 
-/// `os.path.normcase` on Windows.
+/// A path as Windows compares it: `\` separators, lower case.
 pub fn normcase(path: &str) -> String {
     path.replace('/', "\\").to_lowercase()
 }
@@ -122,7 +122,7 @@ pub fn basename(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or(path)
 }
 
-/// The folder part of a Windows path (`ntpath.dirname`).
+/// The folder part of a Windows path.
 pub fn dirname(path: &str) -> String {
     let (drive, rest) = split_drive(path);
     let cut = rest.rfind(['\\', '/']).map(|i| i + 1).unwrap_or(0);

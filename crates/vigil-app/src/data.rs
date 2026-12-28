@@ -96,7 +96,7 @@ fn read(core: Option<&Arc<AppState>>, src: Src) -> Result<Value, String> {
         Src::ProgramSignatures(paths) => to(vigil_core::programs::signatures(paths)),
         Src::Protection => to(vigil_core::protection::view()),
         Src::Reliability(days) => to(vigil_core::reliability::load(days)?),
-        Src::Tasks => to(vigil_sys::tasks::list().map_err(|e| e.to_string())?),
+        Src::Tasks => to(vigil_core::inspect::scheduled_tasks()?),
         Src::Connections => to(vigil_sys::net::connections().map_err(|e| e.to_string())?),
         Src::Startup => to(vigil_sys::startup::list()),
         Src::StartupImpact => to(vigil_sys::bootimpact::read()),

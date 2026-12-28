@@ -20,6 +20,7 @@ use serde_json::{Map, Value};
 
 use crate::collect::{localized, read_json, read_text};
 use crate::lenient::{Get, as_integral, list, text};
+use crate::ntpath::known;
 use crate::winreg::{self, Hive, RegData, View};
 
 /// Chromium-family browsers: (name, kept under %APPDATA% rather than %LOCALAPPDATA%, user data folder).
@@ -169,9 +170,8 @@ pub struct Home {
 impl Home {
     /// The account Vigil runs as.
     pub fn current() -> Option<Home> {
-        let local = std::env::var_os("LOCALAPPDATA")?;
-        let roaming = std::env::var_os("APPDATA")?;
-        Some(Home {
+        let (local, roaming) = (known("LOCALAPPDATA"), known("APPDATA"));
+        (!local.is_empty() && !roaming.is_empty()).then(|| Home {
             local: local.into(),
             roaming: roaming.into(),
             account: String::new(),
@@ -218,10 +218,10 @@ impl Sources {
         }
         let policies = r"SOFTWARE\Policies".to_string();
         let mut firefox_dirs: Vec<PathBuf> = Vec::new();
-        for var in ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"] {
-            if let Some(dir) = std::env::var_os(var).map(|p| PathBuf::from(p).join("Mozilla Firefox"))
-                && !firefox_dirs.iter().any(|d| same_path(d, &dir))
-            {
+        for var in ["ProgramFiles", "ProgramFiles(x86)"] {
+            let base = known(var);
+            let dir = Path::new(&base).join("Mozilla Firefox");
+            if !base.is_empty() && !firefox_dirs.iter().any(|d| same_path(d, &dir)) {
                 firefox_dirs.push(dir);
             }
         }
@@ -254,12 +254,7 @@ fn expand_env(text: &str) -> String {
 
 /// The profile folders of the other accounts of this computer (from ProfileList).
 pub fn other_homes() -> Vec<Home> {
-    #[cfg(windows)]
-    let own = vigil_sys::paths::profile()
-        .map(|p| p.display().to_string())
-        .unwrap_or_default();
-    #[cfg(not(windows))]
-    let own = std::env::var("USERPROFILE").unwrap_or_default();
+    let own = known("USERPROFILE");
     let list_key = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList";
     let mut out = Vec::new();
     for sid in winreg::subkeys(Hive::Hklm, list_key, View::V64) {

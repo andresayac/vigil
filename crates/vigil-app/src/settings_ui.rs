@@ -273,18 +273,7 @@ impl SettingsView {
         }
         if let (Some(watcher), Some(settings)) = (&self.ctx.watcher, self.watch.clone()) {
             watcher.set_language(&language);
-            let resumed = watcher.store.update(|file| {
-                let resumed = settings.watching && !file.settings.watching;
-                file.settings = WatchSettings {
-                    tray_notice_shown: file.settings.tray_notice_shown,
-                    welcome_shown: file.settings.welcome_shown,
-                    ..settings
-                };
-                resumed
-            });
-            if resumed == Ok(true) {
-                watcher.check_soon();
-            }
+            let _ = watcher.apply_settings(settings);
         }
         let theme = crate::theme::Choice::parse(&draft.theme);
         let _ = self
@@ -306,8 +295,7 @@ impl SettingsView {
         self.update_checking = true;
         cx.notify();
         let watcher = self.ctx.watcher.clone();
-        let task = cx
-            .background_spawn(async move { vigil_core::version_check::check_now(watcher.as_ref().map(|w| &w.store)) });
+        let task = cx.background_spawn(async move { vigil_core::version_check::check_now(watcher.as_deref()) });
         let weak = cx.entity().downgrade();
         window
             .spawn(cx, async move |cx| {
@@ -337,12 +325,7 @@ impl SettingsView {
             ),
             Some(Err(problem)) => tf("settings.update.failed", &[("problem", problem)]),
             None => {
-                let last = self
-                    .ctx
-                    .watcher
-                    .as_ref()
-                    .map(|w| w.store.load().update.last_check)
-                    .unwrap_or(0);
+                let last = self.ctx.watcher.as_ref().map(|w| w.last_update_check()).unwrap_or(0);
                 if last > 0 {
                     tf(
                         "settings.update.lastCheck",

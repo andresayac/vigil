@@ -228,7 +228,7 @@ pub fn open(ctx: Ctx, window: &mut Window, cx: &mut gpui_kit::App) {
 /// Opens the welcome at `step` (`--dialog welcome=N` for previews; 1 is the first step).
 pub fn open_at(ctx: Ctx, step: usize, window: &mut Window, cx: &mut gpui_kit::App) {
     if let Some(watcher) = &ctx.watcher {
-        let _ = watcher.store.update(|file| file.settings.welcome_shown = true);
+        watcher.welcome_shown();
     }
     let step = step.min(STEPS - 1);
     let view = cx.new(|_| Welcome { ctx, step });

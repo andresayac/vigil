@@ -320,25 +320,19 @@ impl Folders {
         }
     }
 
-    /// The profile folders, ProgramData, temp folders and `C:\Users` are writable; Windows, the
+    /// This computer's, from Windows (never the environment, which the user controls): the profile
+    /// folders, ProgramData, temp folders and `C:\Users` are writable; Windows, the
     /// Program Files folders and `ProgramData\Microsoft` are not.
-    pub fn from_env() -> Self {
-        let var = |name: &str| std::env::var(name).unwrap_or_default();
-        let drive = {
-            let d = var("SystemDrive");
-            if d.is_empty() { "C:".to_string() } else { d }
-        };
-        let root = {
-            let r = crate::paths::windows_dir().display().to_string();
-            if r.is_empty() { format!(r"{drive}\Windows") } else { r }
-        };
-        // System folders from Windows, not the environment (which the user controls).
+    pub fn live() -> Self {
         let text = |p: std::path::PathBuf| p.display().to_string();
+        let root = text(crate::paths::windows_dir());
+        let drive = root.get(..2).unwrap_or("C:").to_string();
         let program_data = text(crate::paths::program_data());
         let writable = [
             crate::paths::profile().map(text).unwrap_or_default(),
-            var("TEMP"),
-            var("TMP"),
+            crate::paths::local_app_data()
+                .map(|local| text(local.join("Temp")))
+                .unwrap_or_default(),
             program_data.clone(),
             format!(r"{drive}\Users"),
             format!(r"{root}\Temp"),
@@ -464,7 +458,7 @@ pub fn read(timeout: Duration) -> Result<Firewall, SysError> {
     let mut firewall = rx
         .recv_timeout(timeout)
         .map_err(|_| SysError::new("reading the firewall rules took too long", 0))??;
-    analyze(&mut firewall, &Folders::from_env());
+    analyze(&mut firewall, &Folders::live());
     Ok(firewall)
 }
 

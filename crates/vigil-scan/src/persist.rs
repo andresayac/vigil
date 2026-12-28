@@ -45,10 +45,6 @@ const PLACES: &[(Hive, View)] = &[
     (Hive::Hklm, View::V32),
 ];
 
-fn env(name: &str) -> String {
-    std::env::var(name).unwrap_or_default()
-}
-
 fn text_of(data: Option<&RegData>) -> String {
     data.map(RegData::as_text).unwrap_or_default()
 }
@@ -153,12 +149,12 @@ pub(crate) fn decode(bytes: &[u8]) -> String {
 fn ps_profiles() -> Vec<Value> {
     let windir = WINDIR.clone();
     let documents = documents_folder().or_else(|| {
-        let profile = env("USERPROFILE");
+        let profile = crate::ntpath::known("USERPROFILE");
         (!profile.is_empty()).then(|| join(&profile, &["Documents"]))
     });
     let mut seen = std::collections::BTreeSet::new();
     let mut out = Vec::new();
-    for (path, scope) in profile_paths(&windir, &env("ProgramFiles"), documents.as_deref()) {
+    for (path, scope) in profile_paths(&windir, &crate::ntpath::known("ProgramFiles"), documents.as_deref()) {
         if !seen.insert(lower(&path)) || !is_file(&path) {
             continue;
         }
@@ -401,7 +397,7 @@ fn office_roots() -> Vec<String> {
 /// ones next to the Office installation and the alternative folders set in the options.
 fn startup_folders() -> Vec<(&'static str, String)> {
     let mut folders = Vec::new();
-    let appdata = env("APPDATA");
+    let appdata = crate::ntpath::known("APPDATA");
     if !appdata.is_empty() {
         folders.push(("Word", join(&appdata, &[r"Microsoft\Word\STARTUP"])));
         folders.push(("Excel", join(&appdata, &[r"Microsoft\Excel\XLSTART"])));
@@ -478,7 +474,7 @@ fn office_startup() -> (Vec<Value>, Vec<Value>) {
 /// Outlook: the VBA project it loads at start, and web pages set as the home page of Outlook Today
 /// or of a folder (Outlook shows them inside the program, where they can run code).
 fn outlook() -> Value {
-    let appdata = env("APPDATA");
+    let appdata = crate::ntpath::known("APPDATA");
     let project = if appdata.is_empty() {
         String::new()
     } else {

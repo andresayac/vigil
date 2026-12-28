@@ -58,10 +58,6 @@ pub fn due(state: &UpdateState, now: i64) -> bool {
 
 /// The release to offer this copy: the one found, when it is still newer than this copy and its
 /// page is Vigil's (the saved state is a file any program of the user can change).
-pub fn offer(state: &UpdateState) -> Option<Latest> {
-    offer_for(state, current())
-}
-
 fn offer_for(state: &UpdateState, version: &str) -> Option<Latest> {
     state
         .latest
@@ -126,10 +122,15 @@ fn check_with(url: &str, store: Option<&Store>) -> Result<Option<Latest>, String
     })
 }
 
-/// "Check now" in Settings: asks GitHub once, now (also when the daily check is off). `store` is
-/// the watch's shared state, so the window and the tray copy see the answer.
-pub fn check_now(store: Option<&Store>) -> Result<Option<Latest>, String> {
-    check_with(release::LATEST_URL, store)
+/// "Check now" in Settings: asks GitHub once, now (also when the daily check is off). The answer
+/// goes to the watch's shared state, so the window and the tray copy see it.
+pub fn check_now(watcher: Option<&Watcher>) -> Result<Option<Latest>, String> {
+    check_with(release::LATEST_URL, watcher.map(|w| &w.store))
+}
+
+/// The newer version to offer now, from the last check (`None`: none, or already running it).
+pub fn offered(watcher: &Watcher) -> Option<Latest> {
+    offer_for(&watcher.store.current().update, current())
 }
 
 /// A daily check runs in this process.
@@ -143,7 +144,7 @@ fn should_check(file: &WatchFile, now: i64, running: bool) -> bool {
 /// Called by the copy that owns the watch after each of its rounds: when the daily check is on and
 /// due, asks once on its own thread (the network never holds the watch up).
 pub(crate) fn tick(watcher: &Arc<Watcher>) {
-    let file = watcher.store.load();
+    let file = watcher.store.current();
     if !should_check(&file, now_ms(), RUNNING.load(Ordering::Acquire)) || RUNNING.swap(true, Ordering::AcqRel) {
         return;
     }
