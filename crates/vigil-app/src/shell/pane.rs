@@ -13,6 +13,7 @@ use super::{Shell, count_pill, logo};
 use crate::i18n::{t, tf};
 use crate::icons;
 use crate::nav::{self, Page};
+use crate::settings_ui::Section;
 use crate::theme::tokens;
 use crate::ui::kit::J as _;
 use crate::ui::{self, FButton, Kind};
@@ -76,18 +77,7 @@ impl Shell {
             } else {
                 button = button.label(label);
             }
-            button.when(active, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .left(px(0.))
-                        .top(px(10.))
-                        .w(px(3.))
-                        .h(px(16.))
-                        .rounded(px(2.))
-                        .bg(tk.brand),
-                )
-            })
+            button.when(active, |this| this.child(ui::selected_mark(&tk)))
         };
 
         let mut list = div()
@@ -301,8 +291,9 @@ impl Shell {
                     .children(status)
                     .child(self.more_menu(cx))
                     .child(
-                        item("nav-settings".into(), icons::SETTINGS, t("nav.settings"), false)
-                            .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
+                        item("nav-settings".into(), icons::SETTINGS, t("nav.settings"), false).on_click(
+                            cx.listener(|this, _, window, cx| this.open_settings(Section::General, window, cx)),
+                        ),
                     ),
             )
     }

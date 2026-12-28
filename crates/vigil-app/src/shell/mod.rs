@@ -27,6 +27,7 @@ use crate::nav::{self, Kept, Page};
 use crate::pages::common::{self, Acting, Acts};
 use crate::palette::Palette;
 use crate::platform::Command;
+use crate::settings_ui::Section;
 use crate::theme::{self, Choice, FONT_BODY, Tokens, tokens};
 use crate::ui::{self, Severity};
 
@@ -210,7 +211,11 @@ impl Shell {
         }
         if let Some(dialog) = dialog {
             cx.defer_in(window, move |shell, window, cx| match dialog.as_str() {
-                "settings" => shell.open_settings(window, cx),
+                // `settings` or `settings=<section>`: Settings, on that section.
+                other if other == "settings" || other.starts_with("settings=") => {
+                    let section = other.strip_prefix("settings=").and_then(Section::parse);
+                    shell.open_settings(section.unwrap_or(Section::General), window, cx);
+                }
                 "scan" => shell.scan_dialog(window, cx),
                 // `welcome` or `welcome=N`: the welcome, at step N (previews of each step).
                 other if other == "welcome" || other.starts_with("welcome=") => {
@@ -446,9 +451,9 @@ impl Shell {
         common::send(self, request, window, cx);
     }
 
-    pub(crate) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_settings(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
         let ctx = self.ctx(cx);
-        crate::settings_ui::open(ctx, window, cx);
+        crate::settings_ui::open(ctx, section, window, cx);
     }
 
     /// Shows (or hides) the bar about a newer Vigil (after "Check now" in Settings).

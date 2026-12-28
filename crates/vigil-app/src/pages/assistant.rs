@@ -229,7 +229,9 @@ impl AssistantPage {
                 "assistant-settings",
                 t("assistant.configure"),
                 move |window, cx| {
-                    let _ = shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+                    let _ = shell.update(cx, |shell, cx| {
+                        shell.open_settings(crate::settings_ui::Section::Ai, window, cx)
+                    });
                 },
                 tk,
             ))

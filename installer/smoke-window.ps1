@@ -53,7 +53,8 @@ New-Item -ItemType Directory -Force $logs | Out-Null
 $pages = @("overview", "assistant", "findings", "alerts", "protection", "posture", "firewall", "accounts",
     "processes", "performance", "network", "programs", "extensions", "startup", "services", "tasks",
     "storage", "optimize", "power", "system", "updates", "reliability", "history", "quarantine", "restore")
-$dialogs = @("settings", "scan", "run", "search", "welcome")
+$dialogs = @("settings", "settings=ai", "settings=scan", "settings=watch", "settings=agents", "scan", "run", "search",
+    "welcome")
 $targets = @($pages | ForEach-Object { @{ Name = $_; Args = @("--page", $_) } }) +
     @($dialogs | ForEach-Object { @{ Name = "dialog-$_"; Args = @("--dialog", $_) } })
 if ($Only.Count -gt 0) { $targets = @($targets | Where-Object { $Only -contains $_.Name }) }

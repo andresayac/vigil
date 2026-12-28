@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use vigil_actions::ActionSpec;
 
-use crate::planner::{self};
+use crate::planner;
 use vigil_i18n::tr;
 
 mod links;

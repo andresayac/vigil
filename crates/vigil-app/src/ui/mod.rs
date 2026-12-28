@@ -25,9 +25,9 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::DropdownMenu;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, Hsla, InteractiveElement, Interactivity, IntoElement,
-    ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Toggled,
-    Window, div, px,
+    AnyElement, App, ClickEvent, Div, ElementId, Entity, FontWeight, Hsla, InteractiveElement, Interactivity,
+    IntoElement, ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement, StyleRefinement, Styled,
+    Toggled, Window, div, px,
 };
 
 use crate::icons;
@@ -430,6 +430,18 @@ pub fn radio(
                 .text_color(if disabled { tk.ink_disabled } else { tk.ink })
                 .child(label),
         )
+}
+
+/// The bar that marks the page or the section shown, at the left edge of its 36 px entry.
+pub fn selected_mark(tk: &Tokens) -> Div {
+    div()
+        .absolute()
+        .left(px(0.))
+        .top(px(10.))
+        .w(px(3.))
+        .h(px(16.))
+        .rounded(px(2.))
+        .bg(tk.brand)
 }
 
 /// A segmented control: one option out of a few, each a radio button.

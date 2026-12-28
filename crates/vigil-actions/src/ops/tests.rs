@@ -1,5 +1,5 @@
 use crate::params::Params;
-use crate::runner::{self};
+use crate::runner;
 use crate::store::Store;
 use serde_json::json;
 

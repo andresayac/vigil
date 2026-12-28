@@ -3,7 +3,7 @@
 use crate::engine::Outcome;
 use crate::error::Result;
 use crate::params::Params;
-use crate::quarantine::{self};
+use crate::quarantine;
 use crate::store::Store;
 
 pub(super) fn op_file_quarantine(p: Params<'_>, store: &Store, _id: &str) -> Result<Outcome> {

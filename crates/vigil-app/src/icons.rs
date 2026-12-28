@@ -39,6 +39,9 @@ pub const FILE: char = '\u{E8A5}';
 pub const UNDO: char = '\u{E7A7}';
 pub const PAUSE: char = '\u{E769}';
 pub const APP: char = '\u{ECAA}';
+pub const ROBOT: char = '\u{E99A}';
+pub const CODE: char = '\u{E943}';
+pub const BELL: char = '\u{EA8F}';
 
 /// One icon glyph, `size` pixels, in `color`.
 pub fn icon(glyph: char, size: f32, color: Hsla) -> Div {
