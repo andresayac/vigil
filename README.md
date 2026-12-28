@@ -441,11 +441,11 @@ Scans are saved as `scan-YYYYMMDD-HHMMSS-report.json` (findings and verdicts), `
 `-sent-to-ai.json` (what was sent). **More → Export HTML report** writes a self-contained page. They contain a
 detailed inventory of the computer: treat them as private.
 
-Verifying digital signatures is the slowest part of a scan, so an elevated Vigil keeps each result in
+A scan usually takes well under a minute. An elevated Vigil also keeps the result of each digital signature in
 `signature-cache.json`, in its data folder where only administrators can write. A result is reused only for a file
 whose content is still the same (its SHA-256, besides its size, time and file ID), verified in the last 7 days on the
-same Windows build; everything else is verified again. A repeat scan takes about half the time of the first. Vigil
-running without administrator rights keeps no cache: its data folder can be changed by any program you run.
+same Windows build; everything else is verified again. Vigil running without administrator rights keeps no cache: its
+data folder can be changed by any program you run.
 
 ## Languages
 

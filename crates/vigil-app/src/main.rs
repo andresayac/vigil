@@ -10,7 +10,7 @@
 //! - `--no-elevate`: start in read-only mode without asking for administrator rights;
 //! - `--elevate`: ask for them in a debug build too (release builds ask unless `--no-elevate`);
 //! - `--after PID`: wait (at most 15 s) for that copy to end first ("Restart as administrator");
-//! - `--demo` (with `--item ID`, `--size WxH`, `--dialog settings|scan|run` for previews):
+//! - `--demo` (with `--item ID`, `--size WxH`, `--dialog settings[=section]|scan|run` for previews):
 //!   fictitious data; reads nothing, changes nothing, no tray, no watch.
 //!
 //! `vigil scan | list | ports | services | programs | reliability | mcp | --help` run in the

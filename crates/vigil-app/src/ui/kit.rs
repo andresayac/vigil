@@ -469,7 +469,7 @@ impl NavRow {
             _ => self.title.clone(),
         };
         let tall = self.subtitle.as_deref().is_some_and(|s| !s.is_empty());
-        BaseButton::new(self.id)
+        super::content_button(self.id)
             .role(Role::Button)
             .accessibility_label(name)
             .w_full()
@@ -680,7 +680,7 @@ pub fn list_row(
     tk: &Tokens,
 ) -> BaseButton {
     let tk = *tk;
-    BaseButton::new(id)
+    super::content_button(id)
         .role(Role::ListItem)
         .accessibility_label(plain(name))
         .aria_selected(selected)

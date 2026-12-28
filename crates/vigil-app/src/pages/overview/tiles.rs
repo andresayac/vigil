@@ -1,6 +1,5 @@
 //! The live tiles: processor, memory, graphics and system drive.
 
-use gpui_kit::base::Button as BaseButton;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement, Role, SharedString,
@@ -14,6 +13,7 @@ use crate::i18n::{t, tf, tn};
 use crate::live::Live;
 use crate::pages::performance::{Line, chart};
 use crate::theme::{FONT_DISPLAY, RADIUS_CARD, Tokens};
+use crate::ui::content_button;
 use crate::ui::kit::{self, J as _};
 
 struct Tile {
@@ -35,7 +35,7 @@ fn tile(t: Tile, ctx: &Ctx, tk: &Tokens) -> AnyElement {
     let ctx = ctx.clone();
     let name: SharedString = format!("{} {}", t.title, t.value).into();
     let tk = *tk;
-    BaseButton::new(t.id)
+    content_button(t.id)
         .role(Role::Button)
         .accessibility_label(name)
         .flex()

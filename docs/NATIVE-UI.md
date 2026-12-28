@@ -69,14 +69,15 @@ action engine are one language and one process.
 ## Dialogs
 
 In-window dialogs (New scan, the AI review consent, Settings, Run new task, Processor affinity) are gpui-component
-dialogs on a solid flyout surface. Confirmations of changes stay native Windows task dialogs shown by the core,
-owned by the window (security model).
+dialogs on a solid flyout surface. Settings has its sections in a list on the left, as Windows Settings does.
+Confirmations of changes stay native Windows task dialogs shown by the core, owned by the window (security model).
 
 ## Previews
 
 `vigil --demo --page <key>` opens any page with the fictitious data of `crates/vigil-app/data/demo.json` (jdoe,
 PC-VICTIM, Contoso, documentation addresses); it reads nothing and changes nothing. `--item ID` selects a finding,
-`--dialog settings|scan|run` opens a dialog, `--size WxH`, `--theme light|dark` and `--lang CODE` set the rest.
+`--dialog settings[=section]|scan|run|search[=text]|welcome[=step]` opens a dialog; `--size WxH`,
+`--theme light|dark` and `--lang CODE` set the rest.
 
 ## Limits
 

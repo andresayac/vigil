@@ -1,7 +1,6 @@
 //! The right column: quick actions, what changed since the last scan, the security state and the
 //! scan's coverage notes.
 
-use gpui_kit::base::Button as BaseButton;
 use gpui_kit::{
     AnyElement, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement, Role, Styled, div, px,
 };
@@ -14,6 +13,7 @@ use crate::icons;
 use crate::pages::common::when;
 use crate::pages::labels::by_verdict;
 use crate::theme::Tokens;
+use crate::ui::content_button;
 use crate::ui::kit::{self, J as _, Readout};
 
 /// The tasks people open Vigil for, one click away.
@@ -43,7 +43,7 @@ pub fn quick_actions(ctx: &Ctx, tk: &Tokens) -> Div {
             .flex_grow(1.)
             .min_w(px(160.))
             .child(
-                BaseButton::new(ElementId::NamedInteger("ov-quick".into(), i as u64))
+                content_button(ElementId::NamedInteger("ov-quick".into(), i as u64))
                     .role(Role::Button)
                     .accessibility_label(t(title))
                     .w_full()
@@ -51,6 +51,7 @@ pub fn quick_actions(ctx: &Ctx, tk: &Tokens) -> Div {
                     .flex()
                     .flex_col()
                     .items_start()
+                    .justify_start()
                     .gap(px(6.))
                     .p(px(12.))
                     .rounded(px(8.))

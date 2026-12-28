@@ -27,7 +27,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, ElementId, Entity, FontWeight, Hsla, InteractiveElement, Interactivity,
     IntoElement, ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement, StyleRefinement, Styled,
-    Toggled, Window, div, px,
+    Toggled, Window, div, px, relative,
 };
 
 use crate::icons;
@@ -68,6 +68,13 @@ pub struct FButton {
     style: StyleRefinement,
     /// Drawn after the label (a selection pill, a badge).
     children: Vec<AnyElement>,
+}
+
+/// A button that holds a row or a card of its own instead of a label. The toolkit's button makes a
+/// line exactly as tall as the letters, which cuts the tails of a "p" or a "g" in text that ends
+/// with an ellipsis and sets wrapped lines too close; here lines keep room for them.
+pub fn content_button(id: impl Into<ElementId>) -> BaseButton {
+    BaseButton::new(id).line_height(relative(1.4))
 }
 
 impl FButton {
@@ -398,7 +405,7 @@ pub fn radio(
         (true, false) => (tk.accent, tk.accent),
         (false, false) => (tk.control, tk.ink2),
     };
-    BaseButton::new(id)
+    content_button(id)
         .role(Role::RadioButton)
         .accessibility_label(label.clone())
         .aria_toggled(if selected { Toggled::True } else { Toggled::False })

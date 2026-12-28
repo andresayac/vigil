@@ -6,7 +6,6 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use gpui_kit::base::Button as BaseButton;
 use gpui_kit::{
     Context, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement, Render, Role,
     SharedString, Styled, Window, div, px,
@@ -173,7 +172,7 @@ impl StoragePage {
             let target = mount.clone();
             let tk2 = *tk;
             row = row.child(
-                BaseButton::new(ElementId::NamedInteger("st-drive".into(), i as u64))
+                ui::content_button(ElementId::NamedInteger("st-drive".into(), i as u64))
                     .role(Role::Button)
                     .accessibility_label(SharedString::from(tf("storage.analyzeDrive", &[("drive", &mount)])))
                     .w(px(280.))

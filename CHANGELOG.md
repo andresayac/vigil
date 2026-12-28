@@ -26,8 +26,22 @@ Each release's full notes are on the repository's Releases page.
 - Tables: **Sort by** over every table (and in the Processes command bar) lists each column both ways; the sorted
   column shows an arrow. A header click sorts numbers largest first, dates newest first and text from A to Z,
   then the other way, then back to the original order. History and Quarantine now sort by the date itself.
+- Settings has sections (General, AI review, Scan, Background watch, AI agents) in a list on the left.
+- In rows and cards, the tails of letters like "p" and "g" are no longer cut.
 - Every error is in the window's language: what Windows, the AI provider, VirusTotal, a cleanup or an undo answered
   used to come in English.
+- The scan takes about half the time. It reads processes, services, tasks, the network, signatures, Defender,
+  accounts, programs and browser extensions itself, with the readers the pages use, instead of through PowerShell;
+  only the event logs still need it. So a page and the scan now always agree, and the scan sees more: services whose
+  file could not be read, drivers in temporary folders, the permissions an extension was granted later, extensions
+  forced by policy and, with administrator rights, those of the other accounts.
+- Signatures are checked the way Windows itself does it, several files at a time, on the Startup and Programs pages
+  too, and again when a program is updated.
+- A script in the event log that quoted Vigil's own result marker no longer hides the rest of the log, and an
+  administrators group with a deleted account in it is listed instead of being lost.
+- Comparing two scans no longer reports every task that ran in between. SmartScreen follows the policy when there
+  is one.
+- What Vigil's previous version ran in PowerShell is recognized exactly, so an update does not report it.
 
 ## 2.6.0 — 2026-11-22
 
