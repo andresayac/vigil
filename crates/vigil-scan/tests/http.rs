@@ -548,11 +548,13 @@ fn ollama_server() -> Server {
     })
 }
 
-/// The real computer probe, without any stored key (the fake server is on 127.0.0.1).
+/// The real computer probe, without any stored key (the fake server is on 127.0.0.1). The program
+/// that serves it, this test, counts as signed: run as administrator, as on the CI runner, Vigil
+/// sends nothing to an unsigned one (the unit tests of `ai` check that refusal).
 fn local_probe() -> ai::SystemProbe<'static> {
     ai::SystemProbe {
         keys: &|_| None,
-        signer: &|_| None,
+        signer: &|_| Some("Contoso".to_string()),
     }
 }
 
