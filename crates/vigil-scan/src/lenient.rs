@@ -77,7 +77,7 @@ impl Rx {
 /// `static NAME: LazyLock<Rx>` for a pattern.
 macro_rules! rx {
     ($name:ident, $pattern:expr) => {
-        static $name: std::sync::LazyLock<$crate::lenient::Rx> =
+        pub(super) static $name: std::sync::LazyLock<$crate::lenient::Rx> =
             std::sync::LazyLock::new(|| $crate::lenient::Rx::new($pattern));
     };
 }
