@@ -1,6 +1,6 @@
 //! The watch itself: the thread that checks, notifies through its host and starts automatic scans.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
@@ -104,7 +104,7 @@ pub fn in_language<R>(language: &str, f: impl FnOnce() -> R) -> R {
 }
 
 /// What the UI shows (Home, Alerts, the status bar, Settings).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     /// This copy runs the checks; false: another Vigil window does.

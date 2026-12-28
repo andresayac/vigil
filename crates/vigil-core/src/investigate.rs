@@ -18,7 +18,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use vigil_i18n::tr;
 use vigil_scan::ai::agent::{self, Limits, McpLaunch, ToolCall};
@@ -50,7 +50,7 @@ pub const PAGES: [&str; 13] = [
 static CANCEL: AtomicBool = AtomicBool::new(false);
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Evidence {
     pub text: String,
     /// A page of the app that shows it ("" when none).
@@ -58,7 +58,7 @@ pub struct Evidence {
 }
 
 /// What the page shows after an investigation.
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct InvestigationView {
     pub finding_id: String,

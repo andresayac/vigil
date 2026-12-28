@@ -11,7 +11,8 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 
 use serde_json::json;
 use vigil_i18n::tr;
-use vigil_scan::browsers::{BrowserData, Extension, Policy, Sources};
+pub use vigil_scan::browsers::BrowserData;
+use vigil_scan::browsers::{Extension, Policy, Sources};
 
 use crate::planner::{SpecExt, spec};
 use crate::requests::Plan;

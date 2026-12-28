@@ -198,7 +198,7 @@ pub struct AutoScanState {
 }
 
 /// What the UI shows about automatic scans.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AutoScanView {
     /// "off", "daily" or "weekly".

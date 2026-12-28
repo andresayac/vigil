@@ -15,7 +15,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 use vigil_i18n::tr;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::SysError;
 
@@ -59,8 +59,9 @@ pub const CATEGORIES: [&str; 9] = [
 ];
 
 /// Everything the Reliability page shows.
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[serde(bound(deserialize = "'de: 'static"))]
 pub struct Reliability {
     /// The window read, in days.
     pub days: u32,
@@ -85,7 +86,7 @@ pub struct Reliability {
 }
 
 /// One event, interpreted.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ReliabilityEvent {
     /// Unique within a read: "System:12345".
@@ -139,7 +140,7 @@ pub struct ReliabilityEvent {
 }
 
 /// Crashes or hangs of one program.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AppGroup {
     /// The program name in lower case.
@@ -160,7 +161,7 @@ pub struct AppGroup {
 }
 
 /// One boot, as Diagnostics-Performance measured it.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Boot {
     pub time_ms: i64,
@@ -172,7 +173,7 @@ pub struct Boot {
 }
 
 /// A plain-language pointer drawn from the events. Its texts are built by the app from `code`.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Hint {
     /// "hardware_errors", "graphics_driver", "memory_stop_codes", "disk_errors", "disk_retries",

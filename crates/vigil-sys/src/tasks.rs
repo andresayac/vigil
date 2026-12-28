@@ -11,7 +11,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 use vigil_i18n::tr;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use windows::Win32::Foundation::{HLOCAL, LocalFree, SYSTEMTIME};
 use windows::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSidToSidW};
 use windows::Win32::Security::{LookupAccountNameW, PSID, SID_NAME_USE};
@@ -39,7 +39,7 @@ const MAX_TASKS: usize = 5000;
 const MAX_FOLDER_DEPTH: usize = 32;
 
 /// One scheduled task.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduledTask {
     /// Full path in the Task Scheduler library: `\Vendor\Updater`.
@@ -93,7 +93,7 @@ pub struct ScheduledTask {
 }
 
 /// When a task starts.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskTrigger {
     /// "logon", "boot", "idle", "time", "daily", "weekly", "monthly", "monthly_dow", "event",
@@ -124,7 +124,7 @@ pub struct TaskTrigger {
 }
 
 /// What a task does when it starts.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskAction {
     /// "exec", "com", "email" or "message" (the last two are deprecated and no longer run).

@@ -2,7 +2,7 @@
 //! drive and whether System Protection covers it, and the description of a restore point the user
 //! asks for.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use vigil_i18n::tr;
 use vigil_maint::storage::Volume;
 use vigil_sys::restore::{RestorePoint, RestoreState, VIGIL_PREFIX};
@@ -12,7 +12,7 @@ use vigil_sys::restore::{RestorePoint, RestoreState, VIGIL_PREFIX};
 pub const MAX_DESCRIPTION: usize = 64;
 
 /// System Protection on one fixed drive.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DriveProtection {
     /// "C:".
@@ -30,7 +30,7 @@ pub struct DriveProtection {
 }
 
 /// Everything the page shows.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RestoreView {
     /// Newest first.

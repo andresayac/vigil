@@ -19,7 +19,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 use vigil_i18n::tr;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY};
 
 use crate::hooks::{Key, text};
@@ -43,7 +43,7 @@ const POLICY_AU: &str = r"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU";
 const CURRENT_VERSION: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
 
 /// One install or removal from the history, newest first.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateEntry {
     pub time_ms: i64,
@@ -64,7 +64,7 @@ pub struct UpdateEntry {
 }
 
 /// Failures of one update.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct FailureGroup {
     pub title: String,
@@ -81,7 +81,7 @@ pub struct FailureGroup {
 }
 
 /// Policies that change how updates arrive (Group Policy or MDM written to the registry).
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdatePolicy {
     /// Any of the values below is set.
@@ -104,7 +104,7 @@ pub struct UpdatePolicy {
 }
 
 /// A plain pointer drawn from the state; the app writes its text from `code`.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateHint {
     /// "failing_repeatedly", "updates_disabled", "service_disabled", "paused", "restart_pending",
@@ -118,8 +118,9 @@ pub struct UpdateHint {
 }
 
 /// Everything the Windows Update page shows.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+#[serde(bound(deserialize = "'de: 'static"))]
 pub struct Updates {
     pub read_ms: i64,
     /// "Windows 11 Pro", "24H2", "26100", 2454.

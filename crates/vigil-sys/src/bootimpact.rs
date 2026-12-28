@@ -19,7 +19,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::reliability::{Boot, LogReader, Record, boot_from_xml};
 use crate::util::now_unix_ms;
@@ -42,7 +42,7 @@ pub const HIGH_DEGRADATION_MS: u64 = 1_000;
 pub const MEDIUM_DEGRADATION_MS: u64 = 300;
 
 /// What one program cost at the last starts that recorded it.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProgramImpact {
     /// The program's file name in lower case ("contosomail.exe").
@@ -64,8 +64,9 @@ pub struct ProgramImpact {
 }
 
 /// Every measured program and the recent start durations.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+#[serde(bound(deserialize = "'de: 'static"))]
 pub struct BootImpact {
     pub read_ms: i64,
     /// A source could be read (the start records or the boot log).

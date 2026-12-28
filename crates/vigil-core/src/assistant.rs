@@ -77,7 +77,7 @@ pub struct Turn {
 }
 
 /// What the window shows after a question.
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Reply {
     pub answer: String,

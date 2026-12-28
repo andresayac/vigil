@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 use vigil_i18n::tr;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
 use windows::Win32::NetworkManagement::NetManagement::{
     FILTER_NORMAL_ACCOUNT, LOCALGROUP_MEMBERS_INFO_2, MAX_PREFERRED_LENGTH, NERR_Success, NETSETUP_JOIN_STATUS,
@@ -37,7 +37,7 @@ pub const ADMINISTRATORS: &str = "S-1-5-32-544";
 pub const REMOTE_DESKTOP_USERS: &str = "S-1-5-32-555";
 
 /// A local account of this computer.
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalAccount {
     pub sid: String,
@@ -76,7 +76,7 @@ pub struct LocalAccount {
 }
 
 /// A member of a local group.
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupMember {
     pub sid: String,
@@ -93,7 +93,7 @@ pub struct GroupMember {
 }
 
 /// A local group read by its well-known SID.
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Group {
     pub sid: String,
@@ -105,7 +105,7 @@ pub struct Group {
 }
 
 /// A session on this computer (console or Remote Desktop).
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
     pub id: u32,
@@ -127,7 +127,7 @@ pub struct Session {
 }
 
 /// Accounts, groups and sessions, read now.
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     /// The computer's own SID (local accounts are this plus a RID).

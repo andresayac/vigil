@@ -24,7 +24,7 @@ use std::os::windows::process::CommandExt as _;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
     DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, SP_DEVICE_INTERFACE_DATA, SP_DEVICE_INTERFACE_DETAIL_DATA_W,
     SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW, SetupDiGetDeviceInterfaceDetailW,
@@ -84,7 +84,7 @@ const BATTERY_CHARGING: u32 = 4;
 const BATTERY_CRITICAL: u32 = 8;
 
 /// One battery, as its driver reports it.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Battery {
     /// The battery's own name ("DELL 5K9CP...", "" when it gives none).
@@ -114,7 +114,7 @@ pub struct Battery {
 }
 
 /// Something that keeps the computer (or its display) awake now.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct PowerRequest {
     /// "display", "system", "awaymode", "execution", "perfboost" or "activelockscreen".
@@ -128,7 +128,7 @@ pub struct PowerRequest {
 }
 
 /// One sleep, resume or wake, from the System log.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SleepEvent {
     pub time_ms: i64,
@@ -148,7 +148,7 @@ pub struct SleepEvent {
 }
 
 /// Wakes grouped by what caused them.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct WakeSource {
     pub source: String,
@@ -158,7 +158,7 @@ pub struct WakeSource {
 }
 
 /// Sleeps and wakes of one day (local date).
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct PowerDay {
     /// `2026-01-01`.
@@ -168,7 +168,7 @@ pub struct PowerDay {
 }
 
 /// A scheduled task allowed to wake the computer.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct WakeTask {
     pub path: String,
@@ -182,7 +182,7 @@ pub struct WakeTask {
 }
 
 /// The active power plan's sleep settings (plugged in / on battery).
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct PowerPlan {
     pub name: String,
@@ -203,7 +203,7 @@ pub struct PowerPlan {
 }
 
 /// A plain pointer drawn from the state; the app writes its text from `code`.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct PowerHint {
     /// "battery_replace", "battery_worn", "kept_awake", "timer_wakes", "frequent_wakes" or
@@ -216,8 +216,9 @@ pub struct PowerHint {
 }
 
 /// Everything the Battery and sleep page shows.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+#[serde(bound(deserialize = "'de: 'static"))]
 pub struct Power {
     pub read_ms: i64,
     /// Plugged in (`None`: Windows does not know).

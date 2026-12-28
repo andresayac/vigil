@@ -14,7 +14,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 use vigil_i18n::tr;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoSetProxyBlanket, CoUninitialize,
     EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, SAFEARRAY,
@@ -52,7 +52,7 @@ const NS_SECURITY_CENTER: &str = r"ROOT\SecurityCenter2";
 // ------------------------------------------------------------------------------ model
 
 /// Everything the Protection page shows.
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Protection {
     /// Defender's WMI classes answered.
@@ -95,7 +95,7 @@ pub struct Protection {
 }
 
 /// A protection switch, as Windows Security shows it.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Switch {
     /// "realtime", "behavior", "tamper", "cloud", "samples", "pua", "network", "cfa".
@@ -104,7 +104,7 @@ pub struct Switch {
     pub state: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanTimes {
     /// Unix ms; 0 when it never ran.
@@ -113,7 +113,7 @@ pub struct ScanTimes {
     pub age_days: Option<u32>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct RunningScan {
     /// "quick" or "full".
@@ -121,7 +121,7 @@ pub struct RunningScan {
     pub start_ms: i64,
 }
 
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AntivirusProduct {
     pub name: String,
@@ -130,7 +130,7 @@ pub struct AntivirusProduct {
 }
 
 /// A threat Defender detected, with its latest detection.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Threat {
     pub id: String,
@@ -163,7 +163,7 @@ pub struct Threat {
 /// A Defender exclusion. `flags`: "drive" (a whole drive or everything), "writable" (a folder any
 /// program can write to, so malware can hide there), "executable" (a program or script file
 /// type), "anyFolder" (a process excluded by name, wherever it runs from).
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Exclusion {
     /// "path", "process" or "extension" (the names `defender.remove_exclusion` takes).

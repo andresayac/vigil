@@ -7,7 +7,7 @@
 //! warnings with a code; the app words them. Addresses are classified by a function the caller
 //! passes, so this crate needs no address tables.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 mod parse;
 mod read;
@@ -36,7 +36,7 @@ pub const RDP_AUTH_LOG: &str = "Microsoft-Windows-TerminalServices-RemoteConnect
 pub const RDP_SESSION_LOG: &str = "Microsoft-Windows-TerminalServices-LocalSessionManager/Operational";
 
 /// One sign-in event.
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SigninEvent {
     /// "<log>:<record id>".
@@ -78,7 +78,7 @@ pub struct SigninEvent {
 }
 
 /// Successful and failed sign-ins of one day.
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Day {
     /// `YYYY-MM-DD` (local).
@@ -88,7 +88,7 @@ pub struct Day {
 }
 
 /// Failed sign-ins from one address ("" for this computer).
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Source {
     pub address: String,
@@ -102,7 +102,7 @@ pub struct Source {
 }
 
 /// Failed sign-ins for one account name.
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountFailures {
     pub account: String,
@@ -112,7 +112,7 @@ pub struct AccountFailures {
 }
 
 /// One sign-in from another computer (its events merged).
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteSignin {
     pub time: String,
@@ -126,7 +126,7 @@ pub struct RemoteSignin {
 }
 
 /// Something worth a look, with a code the app words.
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Warning {
     /// "guessing_address", "guessing_names", "internet_signin", "log_cleared", "admin_added",
@@ -144,7 +144,7 @@ pub struct Warning {
 }
 
 /// The sign-in history of the last `days` days.
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Signins {
     pub days: u32,

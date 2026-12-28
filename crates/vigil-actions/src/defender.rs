@@ -15,7 +15,7 @@ use std::rc::Rc;
 use std::sync::{Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::engine::{OpDef, Outcome};
@@ -100,7 +100,7 @@ fn start_process(args: &[String]) -> Result<Box<dyn ScanProcess>> {
 }
 
 /// What Vigil knows about the last scan it started.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanStatus {
     /// Counts the scans Vigil started in this session.

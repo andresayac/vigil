@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use windows::Win32::Foundation::TBS_E_TPM_NOT_FOUND;
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::Services::{
@@ -35,7 +35,7 @@ pub const BUILD_22H2: u32 = 22_621;
 // ------------------------------------------------------------------------------ model
 
 /// Everything the Security posture page shows.
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Posture {
     pub checks: Vec<Check>,
@@ -50,7 +50,7 @@ pub struct Posture {
 }
 
 /// One recommended setting.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Check {
     /// "secure_boot", "tpm", "memory_integrity", "credential_guard", "lsa", "driver_blocklist",
@@ -80,7 +80,7 @@ pub struct Check {
 
 /// "N of M recommended settings are on". Each setting counts its weight; partly on counts half.
 /// Settings that do not apply or could not be read are left out.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Score {
     pub on: u32,
@@ -93,7 +93,7 @@ pub struct Score {
 }
 
 /// A drive BitLocker reports.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Volume {
     /// "C:"; may be empty for a drive without a letter.

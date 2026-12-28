@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use vigil_i18n::tr;
 use vigil_maint::storage::{self, CleanupTarget, SpaceScan, Volume};
@@ -22,7 +22,7 @@ use crate::state::{AppState, Inner, Pending};
 pub const SIGNATURE_CACHE: &str = "signature-cache.json";
 
 /// What a scan offers before the AI review: the items that would be sent and where they go.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewOffer {
     pub pending: usize,
@@ -313,7 +313,7 @@ pub fn space_cancel(st: &AppState) {
 }
 
 /// The logical processors of this computer and the ones a process may use now (read-only).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Affinity {
     pub processors: Vec<vigil_sys::cpusets::LogicalProcessor>,
     pub allowed: Vec<u32>,
@@ -381,7 +381,7 @@ pub fn settings_set(
     Ok((inner.settings.view(stored), language))
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct AiStatus {
     pub provider: String,
     pub destination: Option<String>,
@@ -410,7 +410,7 @@ pub fn ai_status(st: &AppState) -> AiStatus {
 }
 
 /// One AI provider for Settings.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiProviderView {
     pub id: &'static str,

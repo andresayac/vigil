@@ -1,7 +1,7 @@
 //! The logical processors of this computer as Windows CPU Sets (they span processor groups, unlike the
 //! old affinity masks), and the CPU Sets a process is limited to. Read-only.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use vigil_i18n::tr;
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::SystemInformation::{
@@ -13,7 +13,7 @@ use crate::error::SysError;
 
 /// One logical processor. `index` is Vigil's number for it (0..n, by processor group and number), the
 /// one the UI shows and the affinity action takes; `id` is the CPU Set id Windows uses.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LogicalProcessor {
     pub index: u32,

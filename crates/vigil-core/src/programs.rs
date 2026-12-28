@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use vigil_i18n::{tl, tr};
 use vigil_sys::programs::{Program, is_microsoft};
@@ -21,7 +21,7 @@ use crate::tools::{flags, print_json, table};
 pub const RECENT_DAYS: i64 = 7;
 
 /// A program as the page shows it.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProgramView {
     #[serde(flatten)]

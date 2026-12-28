@@ -12,7 +12,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 use vigil_i18n::tr;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use windows::Win32::NetworkManagement::WindowsFirewall::{
     INetFwPolicy2, INetFwRule, INetFwRule2, NET_FW_ACTION, NET_FW_ACTION_ALLOW, NET_FW_PROFILE_TYPE2,
     NET_FW_PROFILE2_DOMAIN, NET_FW_PROFILE2_PRIVATE, NET_FW_PROFILE2_PUBLIC, NET_FW_RULE_DIR_OUT, NetFwPolicy2,
@@ -51,7 +51,7 @@ const PROTOCOL_ICMPV6: i32 = 58;
 const PROTOCOL_TCP: i32 = 6;
 const PROTOCOL_UDP: i32 = 17;
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct FirewallProfile {
     /// "domain", "private" or "public".
@@ -67,7 +67,7 @@ pub struct FirewallProfile {
 }
 
 /// One reason a rule deserves a look.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct RuleFlag {
     /// "open_public", "remote_access", "writable_program" or "missing_program".
@@ -119,8 +119,9 @@ impl RuleIdent {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+#[serde(bound(deserialize = "'de: 'static"))]
 pub struct FirewallRule {
     /// Identifies the rule in requests (see `RuleIdent::key`).
     pub key: String,
@@ -173,7 +174,7 @@ pub struct Firewall {
     pub rules: Vec<FirewallRule>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
     pub total: usize,

@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use vigil_i18n::tr;
 use vigil_sys::firewall::{Firewall, FirewallProfile, FirewallRule, Folders, REMOTE_ACCESS_PORTS, Summary};
@@ -15,8 +15,9 @@ use crate::requests::{Context, Plan};
 /// A few thousand rules read in well under a second; this only bounds a stuck firewall service.
 const READ_TIMEOUT: Duration = Duration::from_secs(20);
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[serde(bound(deserialize = "'de: 'static"))]
 pub struct FirewallView {
     pub profiles: Vec<FirewallProfile>,
     pub rules: Vec<FirewallRule>,

@@ -5,7 +5,7 @@
 //! (`Win32_ShadowStorage`) can be read only with administrator rights; which drives are protected
 //! comes from the registry and needs none.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY};
 
@@ -26,7 +26,7 @@ const SR_SETTINGS: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemR
 pub const DEFAULT_FREQUENCY_MINUTES: u32 = 1440;
 
 /// One restore point.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RestorePoint {
     pub sequence: u32,

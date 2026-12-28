@@ -15,7 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::lenient::list;
@@ -72,7 +72,7 @@ const MAX_DATA: usize = 500;
 // --------------------------------------------------------------------------- data
 
 /// One extension of one browser profile.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Extension {
     /// `browser|account|profile folder|id`: names the extension in requests.
@@ -117,7 +117,7 @@ pub struct Extension {
 }
 
 /// One browser policy value.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Policy {
     /// `key|value`: names the policy in requests.
@@ -149,7 +149,7 @@ pub struct Policy {
 }
 
 /// A browser that has at least one profile on this computer.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserInfo {
     pub name: String,
@@ -159,7 +159,7 @@ pub struct BrowserInfo {
 }
 
 /// What the page shows.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserData {
     pub extensions: Vec<Extension>,
