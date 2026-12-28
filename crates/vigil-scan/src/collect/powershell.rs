@@ -17,7 +17,6 @@ use vigil_i18n::tr;
 pub(super) const SCRIPTS: &[(&str, &str)] = &[
     ("_common", include_str!("../../ps/_common.ps1")),
     ("events", include_str!("../../ps/events.ps1")),
-    ("signatures", include_str!("../../ps/signatures.ps1")),
     ("system", include_str!("../../ps/system.ps1")),
 ];
 
@@ -117,15 +116,18 @@ pub(super) fn own_script_hashes() -> Vec<String> {
 
 /// Earlier versions' own collectors (script files from `%TEMP%\vigil-scan`, or scripts carrying
 /// an earlier version's mark, which no hash here can confirm) are left out only when they ran
-/// before this date. A program imitating them now is reported: events cannot be backdated.
+/// before this date. A program imitating them now is reported: events cannot be backdated. A
+/// release that changes a collector sets it to its own day.
 pub(super) const EARLIER_COLLECTORS_BEFORE: &str = "2026-12-28T00:00:00Z";
 
-/// The JSON after the last result marker on a collector's standard output.
+/// The JSON of a collector's result: the last line of its standard output that starts with the
+/// marker. The result is one line, so the marker further along it is only text it quotes (a script
+/// in the event log can contain it, and must not hide the rest of the log).
 pub(super) fn result_json(stdout: &[u8]) -> Option<&[u8]> {
-    let start = stdout.windows(RESULT_MARKER.len()).rposition(|w| w == RESULT_MARKER)? + RESULT_MARKER.len();
-    let rest = &stdout[start..];
-    let end = rest.iter().position(|&b| b == b'\n').unwrap_or(rest.len());
-    let json = &rest[..end];
+    let json = stdout
+        .split(|&b| b == b'\n')
+        .rev()
+        .find_map(|line| line.strip_prefix(RESULT_MARKER))?;
     Some(json.strip_suffix(b"\r").unwrap_or(json))
 }
 

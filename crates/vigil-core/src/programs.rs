@@ -15,6 +15,7 @@ use vigil_sys::programs::{Program, is_microsoft};
 use crate::cli::say;
 use crate::planner::{SpecExt, spec};
 use crate::requests::{Plan, size_text};
+use crate::signatures::FileSignature;
 use crate::tools::{flags, print_json, table};
 
 /// "Recently installed": within this many days.
@@ -87,35 +88,6 @@ fn known_files() -> HashSet<String> {
 
 // ------------------------------------------------------------------------------------ signatures
 
-/// The signature of one file, as the page shows it (the same shape as the Startup apps page).
-#[derive(Debug, Clone, Serialize)]
-pub struct ProgramSignature {
-    /// "valid", "unsigned", "broken", "untrusted", "missing" or "unknown".
-    status: String,
-    signer: String,
-}
-
-fn signature_view(info: Option<&vigil_actions::SignatureInfo>) -> ProgramSignature {
-    let Some(info) = info else {
-        return ProgramSignature {
-            status: "unknown".into(),
-            signer: String::new(),
-        };
-    };
-    let status = match (info.exists, info.sig_status.as_deref()) {
-        (Some(false), _) => "missing",
-        (_, Some("Valid")) => "valid",
-        (_, Some("NotSigned")) => "unsigned",
-        (_, Some("HashMismatch")) => "broken",
-        (_, Some("NotTrusted")) => "untrusted",
-        _ => "unknown",
-    };
-    ProgramSignature {
-        status: status.into(),
-        signer: info.signer.clone().unwrap_or_default(),
-    }
-}
-
 /// The files of a program whose signature says something: its own executable and its uninstaller
 /// (not a Windows host such as msiexec, whose signature is Microsoft's).
 pub fn checked_paths(program: &Program) -> Vec<String> {
@@ -132,70 +104,10 @@ pub fn checked_paths(program: &Program) -> Vec<String> {
     out
 }
 
-/// Checked signatures by lower-case path, for this session.
-static SIGNATURES: LazyLock<Mutex<HashMap<String, ProgramSignature>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-
-/// Who signed a program's file, when its signature is valid (checked now, read-only). Used to
-/// tell the user which program serves a local model.
-pub fn valid_signer(path: &str) -> Option<String> {
-    let info = vigil_actions::verify_signature(std::path::Path::new(path)).ok()?;
-    if info.sig_status.as_deref() != Some("Valid") {
-        return None;
-    }
-    info.signer.or(info.signer_subject).filter(|s| !s.trim().is_empty())
-}
-
-/// The Authenticode signatures of programs' files (read-only). Only files of the live list are
-/// checked, in a few PowerShell batches at a time; results are kept for the session. Slow: call it
-/// off the UI thread.
-pub fn signatures(paths: Vec<String>) -> HashMap<String, ProgramSignature> {
-    {
-        let known = known_files();
-        let mut out = HashMap::new();
-        let mut todo: Vec<String> = Vec::new();
-        {
-            let cache = SIGNATURES.lock().unwrap_or_else(PoisonError::into_inner);
-            for path in paths.into_iter().take(256) {
-                let key = path.to_lowercase();
-                if !known.contains(&key) {
-                    continue;
-                }
-                if let Some(found) = cache.get(&key) {
-                    out.insert(path, found.clone());
-                } else if !todo.iter().any(|p| p.eq_ignore_ascii_case(&path)) {
-                    todo.push(path);
-                }
-            }
-        }
-        let size = todo.len().div_ceil(4).max(1);
-        let checked: Vec<(String, ProgramSignature)> = std::thread::scope(|scope| {
-            let workers: Vec<_> = todo
-                .chunks(size)
-                .map(|chunk| {
-                    scope.spawn(move || {
-                        let found = vigil_actions::verify_signatures(chunk);
-                        chunk
-                            .iter()
-                            .zip(found)
-                            .map(|(path, info)| (path.clone(), signature_view(info.as_ref())))
-                            .collect::<Vec<_>>()
-                    })
-                })
-                .collect();
-            workers
-                .into_iter()
-                .flat_map(|worker| worker.join().unwrap_or_default())
-                .collect()
-        });
-        let mut cache = SIGNATURES.lock().unwrap_or_else(PoisonError::into_inner);
-        for (path, signature) in checked {
-            if signature.status != "unknown" {
-                cache.insert(path.to_lowercase(), signature.clone());
-            }
-            out.insert(path, signature);
-        }
-        out
-    }
+/// The signatures of programs' files (read-only). Only files of the live list are checked. Slow:
+/// call it off the UI thread.
+pub fn signatures(paths: Vec<String>) -> HashMap<String, FileSignature> {
+    crate::signatures::of_files(paths, &known_files())
 }
 
 // ------------------------------------------------------------------------------------ vigil programs
@@ -617,17 +529,5 @@ mod tests {
             ..program("Agent")
         };
         assert!(checked_paths(&msi).is_empty());
-        let status = |sig: &str, exists| {
-            signature_view(Some(&vigil_actions::SignatureInfo {
-                exists: Some(exists),
-                sig_status: Some(sig.into()),
-                ..Default::default()
-            }))
-            .status
-        };
-        assert_eq!(status("Valid", true), "valid");
-        assert_eq!(status("NotSigned", true), "unsigned");
-        assert_eq!(status("Valid", false), "missing");
-        assert_eq!(signature_view(None).status, "unknown");
     }
 }

@@ -273,7 +273,7 @@ fn mark_windows_own(files: &mut BTreeMap<String, TaskPrint>, candidates: &[(Stri
             .iter()
             .position(|p| p.eq_ignore_ascii_case(program))
             .and_then(|i| checked.get(i))
-            .is_some_and(|info| vigil_actions::is_microsoft_signed(info.as_ref()))
+            .is_some_and(vigil_actions::SignatureInfo::is_microsoft)
     };
     for (key, list) in candidates {
         if list.iter().all(signed)

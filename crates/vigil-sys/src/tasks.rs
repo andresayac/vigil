@@ -27,7 +27,7 @@ use windows::core::{BSTR, PCWSTR, PWSTR};
 use crate::SysError;
 use crate::process::lookup_account;
 use crate::startup::expand;
-use crate::util::{from_wide, hkcu_string, hklm_string, wide};
+use crate::util::{from_wide, hkcu_string, hklm_string, iso, wide};
 use crate::worker::{self, Com, NoAnswer};
 use crate::xml::{Node, parse_xml};
 
@@ -592,10 +592,7 @@ fn local_time(date: f64) -> Option<String> {
     if unsafe { VariantTimeToSystemTime(date, &mut time) } == 0 || never_date(time.wYear, time.wMonth, time.wDay) {
         return None;
     }
-    Some(format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
-        time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond
-    ))
+    Some(iso(&time))
 }
 
 // --------------------------------------------------------------------------- task definitions

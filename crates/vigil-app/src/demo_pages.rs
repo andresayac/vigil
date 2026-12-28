@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use vigil_core::inspect::StartupSignature;
+use vigil_core::signatures::FileSignature;
 use vigil_core::state::QuarantineEntry;
 use vigil_sys::services::Service;
 use vigil_sys::startup::StartupEntry;
@@ -112,7 +112,7 @@ fn entry(id: &str, name: &str, exe: &str, publisher: &str, kind: &str, scope: &s
     }
 }
 
-pub fn startup() -> (Vec<StartupEntry>, HashMap<String, StartupSignature>) {
+pub fn startup() -> (Vec<StartupEntry>, HashMap<String, FileSignature>) {
     let rows = vec![
         entry(
             "reg:1",
@@ -178,7 +178,7 @@ pub fn startup() -> (Vec<StartupEntry>, HashMap<String, StartupSignature>) {
             true,
         ),
     ];
-    let signature = |status: &str, signer: &str| StartupSignature {
+    let signature = |status: &str, signer: &str| FileSignature {
         status: status.into(),
         signer: signer.into(),
     };

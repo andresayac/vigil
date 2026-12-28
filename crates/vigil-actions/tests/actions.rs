@@ -37,7 +37,7 @@ fn signed_by_microsoft() -> SignatureInfo {
 }
 
 fn no_signature() {
-    testing::set_signature(Some(Rc::new(|_: &str| None)));
+    testing::set_signature(Some(Rc::new(|_: &str| SignatureInfo::default())));
 }
 
 // --------------------------------------------------------------------------- quarantine
@@ -321,7 +321,7 @@ fn guards() {
         assert!(vigil_actions::guard_file(&path, false).is_err(), "{path}");
     }
     assert!(vigil_actions::guard_file(&format!(r"{windir}\Temp\x.exe"), false).is_ok());
-    testing::set_signature(Some(Rc::new(|_: &str| Some(signed_by_microsoft()))));
+    testing::set_signature(Some(Rc::new(|_: &str| signed_by_microsoft())));
     let signed = victim(&fx, "signed.exe", b"MZ");
     assert!(vigil_actions::guard_file(&signed, true).is_err());
 }
@@ -503,7 +503,7 @@ fn essential_and_microsoft_services_are_refused() {
     let counter = checks.clone();
     testing::set_signature(Some(Rc::new(move |_: &str| {
         counter.set(counter.get() + 1);
-        Some(signed_by_microsoft())
+        signed_by_microsoft()
     })));
     let windir = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     let mut values = serde_json::Map::new();

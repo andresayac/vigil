@@ -33,6 +33,7 @@ pub mod restore;
 pub mod secrets;
 pub mod service;
 pub mod settings;
+pub mod signatures;
 pub mod state;
 pub mod tools;
 pub mod userdir;

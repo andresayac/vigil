@@ -17,19 +17,19 @@ use std::collections::BTreeSet;
 
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::Security::Cryptography::{
-    CERT_BASIC_CONSTRAINTS2_INFO, CERT_CONTEXT, CERT_FIND_SHA1_HASH, CERT_FRIENDLY_NAME_PROP_ID, CERT_NAME_ISSUER_FLAG,
-    CERT_NAME_SIMPLE_DISPLAY_TYPE, CERT_OPEN_STORE_FLAGS, CERT_QUERY_ENCODING_TYPE,
-    CERT_ROOT_PROGRAM_CERT_POLICIES_PROP_ID, CERT_SHA1_HASH_PROP_ID, CERT_SHA256_HASH_PROP_ID,
-    CERT_STORE_OPEN_EXISTING_FLAG, CERT_STORE_PROV_SYSTEM_REGISTRY_W, CERT_STORE_READONLY_FLAG,
-    CERT_SYSTEM_STORE_CURRENT_USER, CERT_SYSTEM_STORE_LOCAL_MACHINE, CRYPT_INTEGER_BLOB, CTL_USAGE, CertCloseStore,
-    CertCompareCertificateName, CertCreateCTLContext, CertEnumCertificatesInStore, CertFindCertificateInStore,
-    CertFindExtension, CertFreeCTLContext, CertFreeCertificateContext, CertGetCertificateContextProperty,
-    CertGetEnhancedKeyUsage, CertGetNameStringW, CertOpenStore, CryptDecodeObjectEx, HCERTSTORE, PKCS_7_ASN_ENCODING,
-    X509_ASN_ENCODING, X509_BASIC_CONSTRAINTS2, szOID_BASIC_CONSTRAINTS2,
+    CERT_BASIC_CONSTRAINTS2_INFO, CERT_CONTEXT, CERT_FIND_SHA1_HASH, CERT_FRIENDLY_NAME_PROP_ID, CERT_OPEN_STORE_FLAGS,
+    CERT_QUERY_ENCODING_TYPE, CERT_ROOT_PROGRAM_CERT_POLICIES_PROP_ID, CERT_SHA1_HASH_PROP_ID,
+    CERT_SHA256_HASH_PROP_ID, CERT_STORE_OPEN_EXISTING_FLAG, CERT_STORE_PROV_SYSTEM_REGISTRY_W,
+    CERT_STORE_READONLY_FLAG, CERT_SYSTEM_STORE_CURRENT_USER, CERT_SYSTEM_STORE_LOCAL_MACHINE, CRYPT_INTEGER_BLOB,
+    CTL_USAGE, CertCloseStore, CertCompareCertificateName, CertCreateCTLContext, CertEnumCertificatesInStore,
+    CertFindCertificateInStore, CertFindExtension, CertFreeCTLContext, CertFreeCertificateContext,
+    CertGetCertificateContextProperty, CertGetEnhancedKeyUsage, CertOpenStore, CryptDecodeObjectEx, HCERTSTORE,
+    PKCS_7_ASN_ENCODING, X509_ASN_ENCODING, X509_BASIC_CONSTRAINTS2, szOID_BASIC_CONSTRAINTS2,
 };
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY, REG_BINARY};
 
 use crate::hooks::Key;
+use crate::signature::simple_name;
 use crate::util::{filetime_to_unix_ms, from_wide, wide};
 
 /// The most certificates read from one store (a bound, not an expected size).
@@ -238,7 +238,7 @@ pub fn root_subject(scope: Scope, sha1: &str) -> Option<String> {
         if found.is_null() {
             return None;
         }
-        let subject = name_of(found, false);
+        let subject = simple_name(found, false);
         let _ = CertFreeCertificateContext(Some(found));
         Some(subject)
     }
@@ -328,8 +328,8 @@ unsafe fn describe(context: *const CERT_CONTEXT, scope: &str, store: &str) -> Ce
         let mut cert = Certificate {
             scope: scope.to_string(),
             store: store.to_string(),
-            subject: name_of(context, false),
-            issuer: name_of(context, true),
+            subject: simple_name(context, false),
+            issuer: simple_name(context, true),
             friendly_name: friendly_name(context),
             sha1: hex(&property(context, CERT_SHA1_HASH_PROP_ID).unwrap_or_default()),
             sha256: hex(&property(context, CERT_SHA256_HASH_PROP_ID).unwrap_or_default()),
@@ -345,22 +345,6 @@ unsafe fn describe(context: *const CERT_CONTEXT, scope: &str, store: &str) -> Ce
             cert.ca = basic_ca(info);
         }
         cert
-    }
-}
-
-/// # Safety
-/// `context` must be a live certificate context.
-unsafe fn name_of(context: *const CERT_CONTEXT, issuer: bool) -> String {
-    let flags = if issuer { CERT_NAME_ISSUER_FLAG } else { 0 };
-    // SAFETY: the first call asks for the length, the second fills a buffer of that length.
-    unsafe {
-        let len = CertGetNameStringW(context, CERT_NAME_SIMPLE_DISPLAY_TYPE, flags, None, None);
-        if len <= 1 {
-            return String::new();
-        }
-        let mut buffer = vec![0u16; len as usize];
-        CertGetNameStringW(context, CERT_NAME_SIMPLE_DISPLAY_TYPE, flags, None, Some(&mut buffer));
-        from_wide(&buffer)
     }
 }
 

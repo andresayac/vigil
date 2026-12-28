@@ -233,6 +233,10 @@ fn the_result_is_the_last_marked_line() {
     assert_eq!(result_json(out), Some(&b"{\"b\":2}"[..]));
     assert_eq!(result_json(b"no marker here"), None);
     assert_eq!(result_json(b"VIGIL-JSON:[1]"), Some(&b"[1]"[..]));
+    // Data that quotes the marker (a script in the event log) does not cut the result short.
+    let quoted = br#"{"script":"\nVIGIL-JSON:\" + $json"}"#;
+    let out = [&b"\nVIGIL-JSON:"[..], quoted, b"\n"].concat();
+    assert_eq!(result_json(&out), Some(&quoted[..]));
 }
 
 #[test]
@@ -275,17 +279,10 @@ fn every_collector_runs_and_answers() {
 #[ignore = "starts PowerShell: run by hand"]
 fn a_collector_runs_from_standard_input_with_its_input() {
     let cancel = AtomicBool::new(false);
-    let paths = format!(
-        "{}\n{}",
-        vigil_sys::paths::system_dir().join("notepad.exe").display(),
-        std::env::temp_dir().join("vigil-\u{e9}t\u{e9}-missing.exe").display()
-    );
-    let data = run_collector("signatures", &[], Some(&paths), 120, &cancel).expect("runs");
-    let files = list(data.at("files"));
-    assert_eq!(files.len(), 2, "{data}");
-    assert!(
-        files
-            .iter()
-            .any(|f| f.at("path").as_str().is_some_and(|p| p.contains('\u{e9}')))
-    );
+    // The shortcuts whose targets system.ps1 reads.
+    let shortcuts = "C:\\Vigil\\\u{e9}t\u{e9}-missing.lnk\nC:\\Vigil\\other.lnk";
+    let data = run_collector("system", &[], Some(shortcuts), 120, &cancel).expect("runs");
+    let read = list(data.at("shortcuts"));
+    assert_eq!(read.len(), 2, "{data}");
+    assert!(read[0].at("lnk").as_str().is_some_and(|p| p.contains('\u{e9}')));
 }

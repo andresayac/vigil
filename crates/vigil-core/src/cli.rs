@@ -215,7 +215,7 @@ fn run_ai(analysis: &mut Analysis, options: &Options, base: &std::path::Path) {
     let keys = |id: &str| secrets::lookup(&store, id);
     let probe = vigil_scan::ai::SystemProbe {
         keys: &keys,
-        signer: &crate::programs::valid_signer,
+        signer: &crate::signatures::valid_signer,
     };
     let config = vigil_scan::ai::AiConfig {
         provider: options.ai.clone(),

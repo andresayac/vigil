@@ -123,7 +123,7 @@ pub fn file_hashes(path: &str) -> Option<AuthHashes> {
 
 /// A file's original name from its version resource.
 pub fn original_name(path: &str) -> Option<String> {
-    crate::apps::version_string(path, "OriginalFilename")
+    crate::version::VersionInfo::read(path)?.text("OriginalFilename")
 }
 
 /// What the watch keeps about one driver file: its hashes (`None`: not a readable PE file) and its

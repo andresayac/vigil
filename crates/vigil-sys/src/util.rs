@@ -2,11 +2,12 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use windows::Win32::Foundation::ERROR_MORE_DATA;
+use windows::Win32::Foundation::{ERROR_MORE_DATA, FILETIME, SYSTEMTIME};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_EXPAND_SZ, REG_ROUTINE_FLAGS, REG_VALUE_TYPE, RRF_NOEXPAND,
     RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegGetValueW,
 };
+use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows::core::PCWSTR;
 
 /// 1970-01-01 in 100 ns units since 1601 (the FILETIME epoch).
@@ -30,6 +31,38 @@ pub(crate) fn filetime_to_unix_ms(raw: i64) -> i64 {
     } else {
         (raw - EPOCH_AS_FILETIME) / 10_000
     }
+}
+
+/// A FILETIME (100 ns since 1601, as a number) in this computer's local time.
+pub(crate) fn local_filetime(raw: i64) -> Option<SYSTEMTIME> {
+    if raw <= 0 {
+        return None;
+    }
+    let time = FILETIME {
+        dwLowDateTime: raw as u32,
+        dwHighDateTime: (raw >> 32) as u32,
+    };
+    let mut utc = SYSTEMTIME::default();
+    let mut local = SYSTEMTIME::default();
+    // SAFETY: plain conversions between valid structures; no pointers are kept.
+    unsafe {
+        FileTimeToSystemTime(&time, &mut utc).ok()?;
+        SystemTimeToTzSpecificLocalTime(None, &utc, &mut local).ok()?;
+    }
+    Some(local)
+}
+
+/// `2026-01-01T10:05:00`.
+pub(crate) fn iso(time: &SYSTEMTIME) -> String {
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
+        time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond
+    )
+}
+
+/// A FILETIME as local ISO time.
+pub(crate) fn local_iso(raw: i64) -> Option<String> {
+    local_filetime(raw).map(|time| iso(&time))
 }
 
 pub(crate) fn now_unix_ms() -> i64 {

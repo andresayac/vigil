@@ -15,8 +15,8 @@ use gpui_kit::{
     Subscription, Window, div, px,
 };
 use serde_json::Value;
-use vigil_core::inspect::StartupSignature;
 use vigil_core::requests::Request;
+use vigil_core::signatures::FileSignature;
 use vigil_core::state::AppState;
 use vigil_sys::startup::StartupEntry;
 
@@ -126,7 +126,7 @@ fn seconds(ms: f64) -> String {
 /// The signature column: text, colour (only when something is wrong) and sort rank.
 fn signature(
     e: &StartupEntry,
-    found: Option<&StartupSignature>,
+    found: Option<&FileSignature>,
     checking: bool,
     tk: &Tokens,
 ) -> (String, gpui_kit::Hsla, f64) {
@@ -159,7 +159,7 @@ fn signature(
 
 pub struct StartupPage {
     rows: Vec<StartupEntry>,
-    signatures: HashMap<String, StartupSignature>,
+    signatures: HashMap<String, FileSignature>,
     checking: bool,
     /// Startup impact and start durations (`vigil_sys::bootimpact`), read in the background.
     impact: Value,
@@ -305,7 +305,7 @@ impl StartupPage {
         );
     }
 
-    /// Each signature check runs PowerShell, so they are read after the list and never hold it up.
+    /// Checking a signature reads the whole file, so they come after the list and never hold it up.
     fn check(&mut self, cx: &mut Context<Self>) {
         let mut paths: Vec<String> = self
             .rows

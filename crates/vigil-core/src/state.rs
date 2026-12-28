@@ -227,7 +227,7 @@ impl AppState {
         let keys = |id: &str| crate::secrets::lookup(&*self.secrets, id);
         let probe = vigil_scan::ai::SystemProbe {
             keys: &keys,
-            signer: &crate::programs::valid_signer,
+            signer: &crate::signatures::valid_signer,
         };
         vigil_scan::ai::pick_provider(&settings.ai.config(), &probe)
     }

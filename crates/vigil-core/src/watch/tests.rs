@@ -441,13 +441,13 @@ fn windows_own_needs_microsoft_signed_programs_and_no_host() {
     std::fs::write(root.join("Unsigned"), task(r"%windir%\system32\odd.exe", "")).ok();
     vigil_actions::testing::set_signature(Some(Rc::new(|path: &str| {
         let microsoft = path.to_lowercase().ends_with("defrag.exe");
-        Some(vigil_actions::SignatureInfo {
+        vigil_actions::SignatureInfo {
             path: path.into(),
             sig_status: Some(if microsoft { "Valid" } else { "NotSigned" }.into()),
             signer: Some("Microsoft Windows".into()),
             issuer: Some("Microsoft Windows Production PCA 2011".into()),
             ..vigil_actions::SignatureInfo::default()
-        })
+        }
     })));
     let read = read_tasks(&root, None);
     vigil_actions::testing::set_signature(None);

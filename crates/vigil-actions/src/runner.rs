@@ -188,15 +188,6 @@ fn run_with_env(args: &[String], timeout_secs: u64, env: Option<&BTreeMap<String
     }
 }
 
-/// Runs a tool with the real runner, whatever a test installed (data-folder lock-down, signatures).
-pub(crate) fn run_system(
-    args: &[String],
-    timeout_secs: u64,
-    env: Option<&BTreeMap<String, String>>,
-) -> Result<ToolResult> {
-    SystemRunner.run(args, Duration::from_secs(timeout_secs), env)
-}
-
 /// The Windows folder. From Windows (`GetSystemWindowsDirectoryW`), not `%SystemRoot%`, which a user's environment can override.
 pub fn windir() -> PathBuf {
     vigil_sys::paths::windows_dir()

@@ -62,7 +62,7 @@ pub use ops::{
 pub use procs::{CRITICAL_PROCESSES, Proc, find_processes, io_memory_priority, process_protection};
 pub use registry::{reg_read, split_key};
 pub use runner::{Runner, SystemRunner, ToolResult, first_line, set_runner};
-pub use signature::{SignatureInfo, is_microsoft_signed, verify_signature, verify_signatures};
+pub use signature::{SignatureInfo, verify_signature, verify_signatures};
 pub use store::{QuarantineEntry, Record, Store};
 
 /// Runs a PowerShell snippet through the current runner; `values` become `$env:PC_<NAME>`.

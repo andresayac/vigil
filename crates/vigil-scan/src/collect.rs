@@ -3,10 +3,10 @@
 //! The PowerShell collectors are embedded in the binary and handed to PowerShell through its
 //! standard input, their results read back from its standard output: nothing they run or produce
 //! ever sits in a folder the user can write (the scan usually runs elevated). The rest is read by
-//! Vigil itself: processes, services, tasks and network with the readers of `vigil-sys` (`live.rs`),
-//! startup entries, programs, browser extensions and configuration from the registry and the disk.
+//! Vigil itself: processes, services, tasks, network and signatures with the readers of `vigil-sys`
+//! (`live.rs`), startup entries, programs, browser extensions and configuration from the registry
+//! and the disk.
 
-use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, mpsc};
 use std::time::Instant;
@@ -19,51 +19,51 @@ use vigil_i18n::{tl, tr};
 
 // --------------------------------------------------------------------------- signatures
 
-/// Signature and version information for each path. Result key: the lower-cased path.
-pub(crate) fn collect_signatures(paths: &[String], cancel: &AtomicBool) -> Result<Map<String, Value>, String> {
-    let unique: Vec<&String> = paths
-        .iter()
-        .filter(|p| !p.is_empty())
-        .collect::<BTreeSet<_>>()
+/// Signature and version information for each path. Result key: the lower-cased path. Whatever is
+/// left when `cancel` is set is not checked.
+pub(crate) fn collect_signatures(paths: &[String], cancel: &AtomicBool) -> Map<String, Value> {
+    vigil_sys::signature::read_many(paths, cancel)
         .into_iter()
-        .collect();
-    if unique.is_empty() {
-        return Ok(Map::new());
+        .flatten()
+        .map(|info| (lower(&info.path), signature_record(&info)))
+        .collect()
+}
+
+/// One file as the inventory keeps it: only what was found out about it.
+fn signature_record(info: &vigil_sys::signature::SignatureInfo) -> Value {
+    let mut out = Map::new();
+    out.insert("path".into(), json!(info.path));
+    out.insert("exists".into(), json!(info.exists));
+    if info.is_dir {
+        out.insert("is_dir".into(), json!(true));
     }
-    // One PowerShell per 40 files, at most 4: measured on a 16-thread machine, 8 instances were
-    // slower than 4 (catalog lookups contend), so the cache, not more instances, is what helps.
-    let workers = (unique.len() / 40 + 1).clamp(1, 4);
-    let chunks: Vec<Vec<&String>> = (0..workers)
-        .map(|i| unique.iter().skip(i).step_by(workers).copied().collect())
-        .collect();
-    let outcomes: Vec<Result<Value, String>> = std::thread::scope(|scope| {
-        let handles: Vec<_> = chunks
-            .iter()
-            .map(|chunk| {
-                scope.spawn(move || {
-                    // The paths go with the script, never through a file a user could change.
-                    let text = chunk.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n");
-                    run_collector("signatures", &[], Some(&text), 900, cancel)
-                })
-            })
-            .collect();
-        handles
-            .into_iter()
-            .map(|h| {
-                h.join()
-                    .unwrap_or_else(|_| Err(tr!("signatures: the collector failed")))
-            })
-            .collect()
-    });
-    let mut results = Map::new();
-    for outcome in outcomes {
-        let data = outcome?;
-        for info in list(data.at("files")) {
-            let key = lower(&info.get("path").map(crate::lenient::str_of).unwrap_or_default());
-            results.insert(key, info.clone());
+    if let Some(size) = info.size {
+        out.insert("size".into(), json!(size));
+    }
+    if info.sig_status.is_some() {
+        out.insert("os_binary".into(), json!(info.os_binary));
+    }
+    for (key, value) in [
+        ("created", &info.created),
+        ("modified", &info.modified),
+        ("company", &info.company),
+        ("description", &info.description),
+        ("product", &info.product),
+        ("version", &info.version),
+        ("original", &info.original),
+        ("sig_status", &info.sig_status),
+        ("sig_type", &info.sig_type),
+        ("signer", &info.signer),
+        ("signer_subject", &info.signer_subject),
+        ("issuer", &info.issuer),
+        ("cert_not_after", &info.cert_not_after),
+        ("error", &info.error),
+    ] {
+        if let Some(value) = value {
+            out.insert(key.into(), json!(value));
         }
     }
-    Ok(results)
+    Value::Object(out)
 }
 
 mod autoruns;

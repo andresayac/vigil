@@ -705,27 +705,24 @@ fn prefetch(path: &str) -> Value {
 fn file_history(ctx: &Context, input: &Value) -> Result<Value, String> {
     let (path, metadata) = super::registry::local_file(arg_str(input, "path"))?;
     let text = path.to_string_lossy().into_owned();
-    let signature = vigil_actions::verify_signature(&path).ok().map(|s| {
-        let mut value = pick(
-            &to_value(&s),
-            &[
-                "sigStatus",
-                "signer",
-                "issuer",
-                "certNotAfter",
-                "osBinary",
-                "company",
-                "version",
-            ],
+    let mut signature = pick(
+        &to_value(&vigil_actions::verify_signature(&text)),
+        &[
+            "sigStatus",
+            "signer",
+            "issuer",
+            "certNotAfter",
+            "osBinary",
+            "company",
+            "version",
+        ],
+    );
+    if let Some(map) = signature.as_object_mut() {
+        map.insert(
+            "signed_when".into(),
+            json!("not available: the signing time is not read"),
         );
-        if let Some(map) = value.as_object_mut() {
-            map.insert(
-                "signed_when".into(),
-                json!("not available: the signing time is not read"),
-            );
-        }
-        value
-    });
+    }
     Ok(compact(
         &json!({
             "path": text,

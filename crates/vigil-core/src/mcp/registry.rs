@@ -614,23 +614,20 @@ fn inspect_process(input: &Value) -> Result<Value, String> {
     let parent = rows
         .iter()
         .find(|r| r.pid == row.ppid && r.created_ms <= row.created_ms);
-    let signature = (!row.exe.is_empty())
-        .then(|| vigil_actions::verify_signature(Path::new(&row.exe)).ok())
-        .flatten()
-        .map(|s| {
-            pick(
-                &to_value(&s),
-                &[
-                    "sigStatus",
-                    "signer",
-                    "company",
-                    "description",
-                    "version",
-                    "original",
-                    "osBinary",
-                ],
-            )
-        });
+    let signature = (!row.exe.is_empty()).then(|| {
+        pick(
+            &to_value(&vigil_actions::verify_signature(&row.exe)),
+            &[
+                "sigStatus",
+                "signer",
+                "company",
+                "description",
+                "version",
+                "original",
+                "osBinary",
+            ],
+        )
+    });
     let modules: Vec<Value> = match vigil_sys::inspect::modules(pid) {
         Ok(list) => list
             .iter()
@@ -1039,26 +1036,24 @@ fn final_local(resolved: &str) -> Option<PathBuf> {
 
 fn check_file(input: &Value) -> Result<Value, String> {
     let (path, metadata) = local_file(arg_str(input, "path"))?;
-    let signature = vigil_actions::verify_signature(&path).ok().map(|s| {
-        pick(
-            &to_value(&s),
-            &[
-                "size",
-                "created",
-                "modified",
-                "company",
-                "description",
-                "product",
-                "version",
-                "original",
-                "sigStatus",
-                "sigType",
-                "signer",
-                "issuer",
-                "osBinary",
-            ],
-        )
-    });
+    let signature = pick(
+        &to_value(&vigil_actions::verify_signature(&path.to_string_lossy())),
+        &[
+            "size",
+            "created",
+            "modified",
+            "company",
+            "description",
+            "product",
+            "version",
+            "original",
+            "sigStatus",
+            "sigType",
+            "signer",
+            "issuer",
+            "osBinary",
+        ],
+    );
     let hash = (metadata.len() <= MAX_HASH_BYTES).then(|| sha256(&path)).flatten();
     Ok(compact(
         &json!({

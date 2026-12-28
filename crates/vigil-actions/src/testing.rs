@@ -13,7 +13,7 @@ use crate::engine::{OpDef, RunOp, UndoOp};
 use crate::error::Result;
 use crate::signature::SignatureInfo;
 
-type SignatureFn = Rc<dyn Fn(&str) -> Option<SignatureInfo>>;
+type SignatureFn = Rc<dyn Fn(&str) -> SignatureInfo>;
 type ServiceRegFn = Rc<dyn Fn(&str) -> Result<Map<String, Value>>>;
 type ServiceStatusFn = Rc<dyn Fn(&str) -> Option<String>>;
 type ApprovedFn = Rc<dyn Fn(&str) -> Option<String>>;
@@ -86,7 +86,7 @@ pub fn set_admin(value: Option<bool>) {
     SEAMS.with(|s| s.borrow_mut().admin = value);
 }
 
-/// Replaces the live signature check (return `None` for "could not be checked").
+/// Replaces the live signature check (an empty answer is "could not be checked").
 pub fn set_signature(check: Option<SignatureFn>) {
     SEAMS.with(|s| s.borrow_mut().signature = check);
 }

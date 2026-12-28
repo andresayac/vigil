@@ -10,7 +10,6 @@
 //! [`run_action`] blocks (it reads live state, waits for the user and runs the action): call it on
 //! a worker thread, never on the UI thread.
 
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
@@ -433,7 +432,7 @@ fn run_shell(spec: &ActionSpec, hwnd: isize) -> Result<ActionOutcome, String> {
         "shell.tool" => shell::open_tool(&text("name")),
         "signature.verify" => {
             let path = text("path");
-            let info = vigil_actions::verify_signature(Path::new(&path)).map_err(|e| e.to_string())?;
+            let info = vigil_actions::verify_signature(&path);
             return Ok(ActionOutcome::message(signature_text(&path, &info)));
         }
         other => return Err(vigil_i18n::tr!("Unknown request: {0}", other)),

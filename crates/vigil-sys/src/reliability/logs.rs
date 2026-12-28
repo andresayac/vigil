@@ -1,17 +1,15 @@
 //! Reads the event logs, newest first.
 
 use crate::SysError;
-use crate::util::{EPOCH_AS_FILETIME, from_wide, now_unix_ms};
+use crate::util::{EPOCH_AS_FILETIME, from_wide, local_iso, now_unix_ms};
 use crate::xml::parse_xml;
 use std::collections::HashMap;
 use std::path::Path;
 use vigil_i18n::tr;
-use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
 use windows::Win32::System::EventLog::{
     EVT_HANDLE, EvtClose, EvtFormatMessage, EvtFormatMessageEvent, EvtNext, EvtOpenPublisherMetadata, EvtQuery,
     EvtQueryChannelPath, EvtQueryReverseDirection, EvtRender, EvtRenderEventXml,
 };
-use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows::core::{HSTRING, PCWSTR};
 
 use super::parse::{boot_from_xml, event_from_xml};
@@ -298,22 +296,5 @@ pub fn local_time(unix_ms: i64) -> String {
         return String::new();
     }
     let raw = unix_ms.saturating_mul(10_000).saturating_add(EPOCH_AS_FILETIME);
-    let filetime = FILETIME {
-        dwLowDateTime: raw as u32,
-        dwHighDateTime: (raw >> 32) as u32,
-    };
-    let mut utc = SYSTEMTIME::default();
-    let mut local = SYSTEMTIME::default();
-    // SAFETY: plain conversions between valid structures; no pointers are kept.
-    let ok = unsafe {
-        FileTimeToSystemTime(&filetime, &mut utc).is_ok()
-            && SystemTimeToTzSpecificLocalTime(None, &utc, &mut local).is_ok()
-    };
-    if !ok {
-        return String::new();
-    }
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
-        local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute, local.wSecond
-    )
+    local_iso(raw).unwrap_or_default()
 }

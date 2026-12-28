@@ -133,15 +133,11 @@ pub(crate) fn analyze(raw: &mut Value, live: Option<&Live>) -> Analysis {
             say(&tr!("  verifying the digital signature of {0} files...", missing.len()));
         }
         if !missing.is_empty() {
-            match crate::collect::collect_signatures(&missing, live.cancel) {
-                Ok(found) => {
-                    if let Some(cache) = cache.as_mut() {
-                        cache.put_many(found.values());
-                    }
-                    files.extend(found);
-                }
-                Err(error) => push_note(raw, "signatures", &tr!("could not be verified: {0}", error)),
+            let found = crate::collect::collect_signatures(&missing, live.cancel);
+            if let Some(cache) = cache.as_mut() {
+                cache.put_many(found.values());
             }
+            files.extend(found);
         }
         if let Some(cache) = cache
             && !live.cancel.load(Ordering::Relaxed)
@@ -283,18 +279,6 @@ fn in_path_order(files: Files) -> Files {
 fn bump(counter: &mut Map<String, Value>, key: &str) {
     let n = counter.get(key).and_then(Value::as_u64).unwrap_or(0);
     counter.insert(key.to_string(), json!(n + 1));
-}
-
-fn push_note(raw: &mut Value, area: &str, message: &str) {
-    if let Some(map) = raw.as_object_mut() {
-        let notes = map.entry("notes").or_insert_with(|| json!([]));
-        if !notes.is_array() {
-            *notes = json!([]);
-        }
-        if let Some(list) = notes.as_array_mut() {
-            list.push(json!({"area": area, "message": message}));
-        }
-    }
 }
 
 #[cfg(test)]
