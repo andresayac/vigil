@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::mpsc;
 use std::time::Duration;
+use vigil_i18n::tr;
 
 use serde::Serialize;
 use windows::Win32::NetworkManagement::WindowsFirewall::{
@@ -454,10 +455,10 @@ pub fn read(timeout: Duration) -> Result<Firewall, SysError> {
         .spawn(move || {
             let _ = tx.send(read_now());
         })
-        .map_err(|e| SysError::new(format!("reading the firewall rules: {e}"), 0))?;
+        .map_err(|e| SysError::new(tr!("reading the firewall rules: {0}", e), 0))?;
     let mut firewall = rx
         .recv_timeout(timeout)
-        .map_err(|_| SysError::new("reading the firewall rules took too long", 0))??;
+        .map_err(|_| SysError::new(tr!("reading the firewall rules took too long"), 0))??;
     analyze(&mut firewall, &Folders::live());
     Ok(firewall)
 }
@@ -479,7 +480,7 @@ fn read_now() -> Result<Firewall, SysError> {
     let _com = ComScope(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok());
     // SAFETY: plain COM activation of the in-process firewall policy object.
     let policy: INetFwPolicy2 = unsafe { CoCreateInstance(&NetFwPolicy2, None, CLSCTX_INPROC_SERVER) }
-        .map_err(|e| SysError::from_windows("opening the firewall settings", &e))?;
+        .map_err(|e| SysError::from_windows(&tr!("opening the firewall settings"), &e))?;
     // SAFETY: COM property reads on a live object.
     let current = unsafe { policy.CurrentProfileTypes() }.unwrap_or(0);
     let profiles = [
@@ -541,7 +542,7 @@ unsafe fn dispatch_of(item: &VARIANT) -> Option<IDispatch> {
 }
 
 fn read_rules(policy: &INetFwPolicy2) -> Result<Vec<FirewallRule>, SysError> {
-    let failed = |e: windows::core::Error| SysError::from_windows("reading the firewall rules", &e);
+    let failed = |e: windows::core::Error| SysError::from_windows(&tr!("reading the firewall rules"), &e);
     // SAFETY: COM calls on live objects; each VARIANT the enumerator fills is cleared after use.
     unsafe {
         let rules = policy.Rules().map_err(failed)?;

@@ -3069,7 +3069,7 @@ pub fn now_ms() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
-/// What the UI shows (Overview card, Alerts page, sidebar, Settings).
+/// What the UI shows (Home, Alerts, the status bar, Settings).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {

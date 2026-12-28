@@ -25,7 +25,6 @@ pub enum Src {
     Reliability(u32),
     Tasks,
     Connections,
-    Startup,
     StartupImpact,
     Updates,
     Restore,
@@ -66,7 +65,6 @@ pub fn fetch(core: Option<&Arc<AppState>>, src: Src) -> Result<Value, String> {
         Src::Programs => Some(Kind::Program),
         Src::Firewall => Some(Kind::Firewall),
         Src::Extensions => Some(Kind::Extension),
-        Src::Startup => Some(Kind::Startup),
         _ => None,
     };
     let result = read(core, src);
@@ -98,7 +96,6 @@ fn read(core: Option<&Arc<AppState>>, src: Src) -> Result<Value, String> {
         Src::Reliability(days) => to(vigil_core::reliability::load(days)?),
         Src::Tasks => to(vigil_core::inspect::scheduled_tasks()?),
         Src::Connections => to(vigil_sys::net::connections().map_err(|e| e.to_string())?),
-        Src::Startup => to(vigil_sys::startup::list()),
         Src::StartupImpact => to(vigil_sys::bootimpact::read()),
         Src::Updates => to(vigil_sys::updates::read()),
         Src::Restore => to(vigil_core::restore::view(st.admin)),
@@ -131,7 +128,6 @@ fn from_demo(src: Src) -> Value {
         Src::Reliability(_) => demo("reliability"),
         Src::Tasks => demo("tasks"),
         Src::Connections => demo("connections"),
-        Src::Startup => serde_json::to_value(crate::demo_pages::startup().0).unwrap_or(json!([])),
         Src::StartupImpact => demo("startupImpact"),
         Src::Updates => demo("updates"),
         Src::Restore => demo("restore"),

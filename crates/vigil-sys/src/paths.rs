@@ -13,8 +13,9 @@ use std::sync::OnceLock;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::SystemInformation::{GetSystemDirectoryW, GetSystemWindowsDirectoryW};
 use windows::Win32::UI::Shell::{
-    FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_ProgramData, FOLDERID_ProgramFiles, FOLDERID_ProgramFilesCommon,
-    FOLDERID_ProgramFilesX86, FOLDERID_Public, FOLDERID_RoamingAppData, KF_FLAG_DONT_VERIFY, SHGetKnownFolderPath,
+    FOLDERID_Documents, FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_ProgramData, FOLDERID_ProgramFiles,
+    FOLDERID_ProgramFilesCommon, FOLDERID_ProgramFilesX86, FOLDERID_Public, FOLDERID_RoamingAppData,
+    KF_FLAG_DONT_VERIFY, SHGetKnownFolderPath,
 };
 use windows::core::GUID;
 
@@ -80,6 +81,12 @@ pub fn roaming_app_data() -> Option<PathBuf> {
 pub fn profile() -> Option<PathBuf> {
     static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
     DIR.get_or_init(|| known_folder(&FOLDERID_Profile)).clone()
+}
+
+/// This user's Documents folder, wherever the user or OneDrive moved it.
+pub fn documents() -> Option<PathBuf> {
+    static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+    DIR.get_or_init(|| known_folder(&FOLDERID_Documents)).clone()
 }
 
 /// The drive Windows is on (`C:\`).

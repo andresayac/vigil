@@ -6,11 +6,11 @@
 //! time they were open ([`remember`]). Nothing is read, scanned or started just to search, and
 //! nothing runs from a result: it only opens the item on its page.
 
-use std::cell::RefCell;
 use std::sync::Mutex;
 
 use serde_json::Value;
 
+use crate::app::Focus;
 use crate::ui::kit::J as _;
 
 /// What a result is (its group in the palette).
@@ -56,19 +56,39 @@ impl Kind {
     }
 }
 
-/// What opening a result does.
+/// Where a result opens: its page, and what the page shows first.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Target {
-    Page(&'static str),
-    /// Processes, with this process selected.
-    Process(u32),
-    /// Findings, with this finding selected.
-    Finding(String),
-    /// A page whose search box starts with `text` (the item shows alone or near the top).
-    Seek {
-        page: &'static str,
-        text: String,
-    },
+pub struct Target {
+    pub page: &'static str,
+    pub focus: Option<Focus>,
+}
+
+impl Target {
+    pub fn page(page: &'static str) -> Self {
+        Self { page, focus: None }
+    }
+
+    pub fn process(pid: u32) -> Self {
+        Self {
+            page: "processes",
+            focus: Some(Focus::Process(pid)),
+        }
+    }
+
+    pub fn finding(id: &str) -> Self {
+        Self {
+            page: "findings",
+            focus: Some(Focus::Item(id.to_string())),
+        }
+    }
+
+    /// The page whose search box starts with `text` (the item shows alone or near the top).
+    pub fn seek(page: &'static str, text: &str) -> Self {
+        Self {
+            page,
+            focus: Some(Focus::Search(text.to_string())),
+        }
+    }
 }
 
 /// One thing the palette can find.
@@ -250,10 +270,7 @@ pub fn entries_of(kind: Kind, value: &Value) -> Vec<Entry> {
                             task.s("name"),
                             task.s("folder"),
                             &extra,
-                            Target::Seek {
-                                page: "tasks",
-                                text: task.s("name").to_string(),
-                            },
+                            Target::seek("tasks", task.s("name")),
                         )
                     })
                     .collect()
@@ -275,10 +292,7 @@ pub fn entries_of(kind: Kind, value: &Value) -> Vec<Entry> {
                             p.s("name"),
                             &detail,
                             &[p.s("location")],
-                            Target::Seek {
-                                page: "programs",
-                                text: p.s("name").to_string(),
-                            },
+                            Target::seek("programs", p.s("name")),
                         )
                     })
                     .collect()
@@ -302,10 +316,7 @@ pub fn entries_of(kind: Kind, value: &Value) -> Vec<Entry> {
                     r.s("name"),
                     &detail,
                     &[r.s("group"), r.s("service"), r.s("localPorts")],
-                    Target::Seek {
-                        page: "firewall",
-                        text: r.s("name").to_string(),
-                    },
+                    Target::seek("firewall", r.s("name")),
                 )
             })
             .collect(),
@@ -318,32 +329,10 @@ pub fn entries_of(kind: Kind, value: &Value) -> Vec<Entry> {
                     e.s("name"),
                     e.s("browser"),
                     &[e.s("id"), e.s("profile")],
-                    Target::Seek {
-                        page: "extensions",
-                        text: e.s("name").to_string(),
-                    },
+                    Target::seek("extensions", e.s("name")),
                 )
             })
             .collect(),
-        Kind::Startup => value
-            .as_array()
-            .map(|rows| {
-                rows.iter()
-                    .map(|e| {
-                        Entry::new(
-                            Kind::Startup,
-                            e.s("name"),
-                            e.s("command"),
-                            &[e.s("executable")],
-                            Target::Seek {
-                                page: "startup",
-                                text: e.s("name").to_string(),
-                            },
-                        )
-                    })
-                    .collect()
-            })
-            .unwrap_or_default(),
         _ => Vec::new(),
     }
 }
@@ -363,10 +352,7 @@ pub fn remember_services<'a>(services: impl IntoIterator<Item = &'a vigil_sys::s
                 title,
                 &s.name,
                 &[&s.description],
-                Target::Seek {
-                    page: "services",
-                    text: title.clone(),
-                },
+                Target::seek("services", title),
             )
         })
         .collect();
@@ -383,62 +369,11 @@ pub fn remember_startup(rows: &[vigil_sys::startup::StartupEntry]) {
                 &e.name,
                 &e.command,
                 &[&e.executable],
-                Target::Seek {
-                    page: "startup",
-                    text: e.name.clone(),
-                },
+                Target::seek("startup", &e.name),
             )
         })
         .collect();
     remember(Kind::Startup, entries);
-}
-
-// ------------------------------------------------------------------------------------------------
-// Opening a result on a page with a search box.
-
-thread_local! {
-    static SEED: RefCell<Option<String>> = const { RefCell::new(None) };
-}
-
-/// The text the next page's search box starts with (set just before the page opens).
-pub fn set_seed(text: Option<String>) {
-    SEED.with(|s| *s.borrow_mut() = text);
-}
-
-/// Takes the text the search box of the page being opened starts with.
-pub fn take_seed() -> Option<String> {
-    SEED.with(|s| s.borrow_mut().take())
-}
-
-/// English names and other words that find a page, besides its title in the current language and
-/// in English.
-pub fn page_synonyms(page: &str) -> &'static str {
-    match page {
-        "overview" => "home summary dashboard verdict",
-        "assistant" => "ai chat ask question help agent mcp",
-        "findings" => "scan results threats malware suspicious",
-        "alerts" => "notifications watch background",
-        "protection" => "defender antivirus threats exclusions",
-        "posture" => "hardening secure boot tpm bitlocker uac smb memory integrity",
-        "firewall" => "rules ports blocked allowed",
-        "accounts" => "users sign-ins logins administrators sessions passwords",
-        "extensions" => "browser add-ons chrome edge firefox brave policies",
-        "quarantine" => "isolated restore",
-        "history" => "undo journal changes",
-        "performance" => "cpu memory ram gpu disk network usage",
-        "processes" => "task manager running apps pid end task",
-        "network" => "connections ports listening internet",
-        "services" => "svchost start stop",
-        "optimize" => "power plan game mode tuning speed",
-        "startup" => "autorun run key sign-in login boot",
-        "tasks" => "scheduled task scheduler",
-        "programs" => "installed apps uninstall software",
-        "storage" => "disk space cleanup junk files",
-        "system" => "hardware drives memory bios battery",
-        "updates" => "windows update kb patches",
-        "reliability" => "crashes blue screen bsod hangs errors",
-        _ => "",
-    }
 }
 
 #[cfg(test)]
@@ -453,32 +388,29 @@ mod tests {
                 "Processes",
                 "",
                 &["task manager"],
-                Target::Page("processes"),
+                Target::page("processes"),
             ),
-            Entry::new(Kind::Page, "Services", "", &[], Target::Page("services")),
+            Entry::new(Kind::Page, "Services", "", &[], Target::page("services")),
             Entry::new(
                 Kind::Process,
                 "contoso.exe",
                 "PID 4012",
                 &[r"C:\Program Files\Contoso\contoso.exe"],
-                Target::Process(4012),
+                Target::process(4012),
             ),
             Entry::new(
                 Kind::Process,
                 "notepad.exe",
                 "PID 5004",
                 &[r"C:\Windows\notepad.exe"],
-                Target::Process(5004),
+                Target::process(5004),
             ),
             Entry::new(
                 Kind::Service,
                 "Contoso Sync Service",
                 "ContosoSync",
                 &[],
-                Target::Seek {
-                    page: "services",
-                    text: "Contoso Sync Service".into(),
-                },
+                Target::seek("services", "Contoso Sync Service"),
             ),
         ]
     }
@@ -494,7 +426,7 @@ mod tests {
         assert!(search(&all, "contoso notepad", 8, 50).is_empty());
         // A word found only in another field still matches (the path).
         let by_path = search(&all, "program files", 8, 50);
-        assert_eq!(all[by_path[0].hits[0]].target, Target::Process(4012));
+        assert_eq!(all[by_path[0].hits[0]].target, Target::process(4012));
     }
 
     #[test]
@@ -502,7 +434,7 @@ mod tests {
         let all = entries();
         let groups = search(&all, "task", 8, 50);
         assert_eq!(groups[0].kind, Kind::Page);
-        assert_eq!(all[groups[0].hits[0]].target, Target::Page("processes"));
+        assert_eq!(all[groups[0].hits[0]].target, Target::page("processes"));
         // An empty query lists the pages only.
         let groups = search(&all, "  ", 8, 50);
         assert_eq!(groups.len(), 1);
@@ -518,7 +450,7 @@ mod tests {
                 &format!("worker{i}.exe"),
                 "",
                 &[],
-                Target::Process(i),
+                Target::process(i),
             ));
         }
         let groups = search(&all, "WORKER", 5, 50);
@@ -543,13 +475,7 @@ mod tests {
         let found = entries_of(Kind::Task, &tasks);
         assert_eq!(found.len(), 1);
         assert!(found[0].words.contains("update.exe"));
-        assert_eq!(
-            found[0].target,
-            Target::Seek {
-                page: "tasks",
-                text: "ContosoUpdate".into()
-            }
-        );
+        assert_eq!(found[0].target, Target::seek("tasks", "ContosoUpdate"));
         let firewall = json!({ "rules": [{ "name": "Fabrikam Chat", "program": "C:\\Fabrikam\\chat.exe" }] });
         assert_eq!(
             entries_of(Kind::Firewall, &firewall)[0].detail,
@@ -564,13 +490,10 @@ mod tests {
     fn what_was_read_is_remembered_and_the_rest_is_missing() {
         remember(
             Kind::Program,
-            vec![Entry::new(Kind::Program, "Contoso", "", &[], Target::Page("programs"))],
+            vec![Entry::new(Kind::Program, "Contoso", "", &[], Target::page("programs"))],
         );
         let (found, missing) = remembered();
         assert!(found.iter().any(|e| e.title == "Contoso"));
         assert!(!missing.contains(&Kind::Program));
-        set_seed(Some("Contoso".into()));
-        assert_eq!(take_seed().as_deref(), Some("Contoso"));
-        assert_eq!(take_seed(), None);
     }
 }

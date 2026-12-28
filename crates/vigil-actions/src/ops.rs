@@ -99,7 +99,7 @@ fn process_suspend(p: Params<'_>, resume: bool) -> Result<Outcome> {
     procs::suspend(proc.pid, resume)?;
     let label = proc.describe();
     if resume {
-        return Ok(Outcome::done(format!("resumed {label}")));
+        return Ok(Outcome::done(tr!("resumed {0}", label)));
     }
     let created = proc.create_time().map_or(Value::Null, |t| json!(t));
     Ok(Outcome::new(
@@ -222,7 +222,7 @@ pub(crate) fn sc(args: &[&str], what: &str) -> Result<runner::ToolResult> {
         } else {
             line
         };
-        return fail(format!("{what} failed: {detail}"));
+        return fail(tr!("{0} failed: {1}", what, detail));
     }
     Ok(result)
 }
@@ -263,7 +263,7 @@ fn op_service_stop(p: Params<'_>, _store: &Store, _id: &str) -> Result<Outcome> 
 fn undo_service_stop(u: Params<'_>, _store: &Store) -> Result<String> {
     let name = u.req_str("name")?;
     sc(&["start", &name], &tr!("starting \"{0}\"", name))?;
-    Ok(format!("started \"{name}\" again"))
+    Ok(tr!("started \"{0}\" again", name))
 }
 
 pub(crate) fn start_arg(start: i64, delayed: bool) -> &'static str {
@@ -349,7 +349,7 @@ pub(crate) fn undo_service_disable(u: Params<'_>, _store: &Store) -> Result<Stri
             ));
         }
     }
-    Ok(format!("restored \"{name}\" to {} start", start_arg(start, delayed)))
+    Ok(tr!("restored the start type of \"{0}\"", name))
 }
 
 pub(crate) fn export_key(key: &str, store: &Store, record_id: &str) -> Result<String> {
@@ -825,7 +825,7 @@ fn undo_registry_value(u: Params<'_>, _store: &Store) -> Result<String> {
     let key = u.req_str("key")?;
     let value = u.req_str("value")?;
     restore_value(&key, &value, u.0.get("previous"))?;
-    Ok(format!("restored {key}\\{value}"))
+    Ok(tr!("restored {0}\\{1}", key, value))
 }
 
 fn op_registry_delete(p: Params<'_>, _store: &Store, _id: &str) -> Result<Outcome> {

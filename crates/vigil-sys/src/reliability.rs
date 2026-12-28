@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::mpsc;
 use std::time::Duration;
+use vigil_i18n::tr;
 
 use serde::Serialize;
 use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
@@ -363,11 +364,11 @@ pub fn read(days: u32, timeout: Duration) -> Result<Reliability, SysError> {
         .spawn(move || {
             let _ = tx.send(read_now(days));
         })
-        .map_err(|e| SysError::new(format!("could not start reading the event logs: {e}"), 0))?;
+        .map_err(|e| SysError::new(tr!("could not start reading the event logs: {0}", e), 0))?;
     match rx.recv_timeout(timeout) {
         Ok(result) => result,
-        Err(mpsc::RecvTimeoutError::Timeout) => Err(SysError::new("the event logs did not answer in time", 0)),
-        Err(mpsc::RecvTimeoutError::Disconnected) => Err(SysError::new("reading the event logs failed", 0)),
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(SysError::new(tr!("the event logs did not answer in time"), 0)),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(SysError::new(tr!("reading the event logs failed"), 0)),
     }
 }
 
@@ -471,7 +472,7 @@ impl LogReader {
         // SAFETY: both strings are NUL-terminated HSTRINGs that outlive the call.
         let results = unsafe { EvtQuery(None, &HSTRING::from(log), &HSTRING::from(query), flags) }
             .map(Handle)
-            .map_err(|e| SysError::from_windows(&format!("could not read the {log} log"), &e))?;
+            .map_err(|e| SysError::from_windows(&tr!("could not read the {0} log", log), &e))?;
         let mut out = Vec::new();
         let mut batch = [0isize; 64];
         loop {

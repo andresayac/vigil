@@ -9,6 +9,7 @@ use std::sync::atomic::Ordering;
 
 use serde::Serialize;
 use serde_json::{Value, json};
+use vigil_i18n::tr;
 use vigil_maint::storage::{self, CleanupTarget, SpaceScan, Volume};
 
 use crate::planner;
@@ -52,7 +53,7 @@ pub fn scan_collect(
     let settings = {
         let mut inner = st.lock();
         if inner.pending.is_some() {
-            return Err("A scan is already waiting for the AI review decision.".into());
+            return Err(tr!("A scan is already waiting for the AI review decision."));
         }
         inner.settings.days = days.clamp(1, 365);
         inner.settings.virustotal = virustotal;
@@ -154,7 +155,7 @@ pub fn scan_finish(
 ) -> Result<Value, String> {
     let (mut pending, redact) = {
         let mut inner = st.lock();
-        let pending = inner.pending.take().ok_or("There is no scan to finish.")?;
+        let pending = inner.pending.take().ok_or(tr!("There is no scan to finish."))?;
         (pending, inner.settings.ai.redact)
     };
     let review = review
@@ -167,10 +168,7 @@ pub fn scan_finish(
         };
     let reason = match (&pending.provider, review) {
         (Some(provider), true) if pending.pending > 0 => {
-            progress(&format!(
-                "Sending {} items to {}",
-                pending.pending, provider.destination
-            ));
+            progress(&tr!("Sending {0} items to {1}", pending.pending, provider.destination));
             let sent = pending
                 .base
                 .with_file_name(format!("{}-sent-to-ai.json", file_name(&pending.base)));
@@ -200,7 +198,7 @@ pub fn scan_finish(
     let path = match vigil_scan::pipeline::save_report(&pending.analysis, &pending.base, false) {
         Ok((json, _)) => Some(json),
         Err(error) => {
-            progress(&format!("The scan finished but could not be saved: {error}"));
+            progress(&tr!("The scan finished but could not be saved: {0}", error));
             None
         }
     };
@@ -208,7 +206,7 @@ pub fn scan_finish(
     st.lock()
         .analysis_json
         .clone()
-        .ok_or_else(|| "The report could not be read back.".into())
+        .ok_or_else(|| tr!("The report could not be read back."))
 }
 
 /// Stops a scan that collects (between collectors).
@@ -256,31 +254,23 @@ pub fn ignored_list(st: &AppState) -> Vec<String> {
     ignored_ids(&st.lock())
 }
 
-/// Ignores (or stops ignoring) a finding of the loaded report; Vigil's own file only.
-pub fn ignored_set(st: &AppState, item_id: &str, value: bool) -> Result<Vec<String>, String> {
+/// Ignores (or stops ignoring) findings of the loaded report, one or a whole group; it changes only
+/// Vigil's own file. A finding the loaded report does not have is skipped; an error when none is there.
+pub fn ignored_set(st: &AppState, item_ids: &[String], value: bool) -> Result<Vec<String>, String> {
     let mut inner = st.lock();
-    let item = requests::find_item(inner.analysis_json.as_ref(), item_id)
-        .cloned()
-        .ok_or("Unknown finding.")?;
-    let text = |key: &str| item.get(key).and_then(Value::as_str).unwrap_or("").to_string();
-    inner
-        .ignored
-        .set(item_key(&item), &text("title"), &text("kind"), value)?;
-    Ok(ignored_ids(&inner))
-}
-
-/// Ignores (or stops ignoring) several findings at once, as the Findings page's groups do. A
-/// finding the loaded report does not have is skipped.
-pub fn ignored_set_many(st: &AppState, item_ids: &[String], value: bool) -> Result<Vec<String>, String> {
-    let mut inner = st.lock();
+    let mut found = false;
     for item_id in item_ids {
         let Some(item) = requests::find_item(inner.analysis_json.as_ref(), item_id).cloned() else {
             continue;
         };
+        found = true;
         let text = |key: &str| item.get(key).and_then(Value::as_str).unwrap_or("").to_string();
         inner
             .ignored
             .set(item_key(&item), &text("title"), &text("kind"), value)?;
+    }
+    if !found {
+        return Err(tr!("Unknown finding."));
     }
     Ok(ignored_ids(&inner))
 }
@@ -309,7 +299,7 @@ pub fn cleanup_measure(st: &AppState, progress: &dyn Fn(&str)) -> Vec<CleanupTar
 pub fn space_scan(st: &AppState, root: &str, progress: &dyn Fn(&str)) -> Result<SpaceScan, String> {
     let path = PathBuf::from(root);
     if !path.is_absolute() || !path.is_dir() {
-        return Err("Choose a drive or a folder that exists.".into());
+        return Err(tr!("Choose a drive or a folder that exists."));
     }
     let cancel = st.space_cancel.clone();
     cancel.store(false, Ordering::Relaxed);

@@ -343,7 +343,7 @@ fn powercfg(args: &[&str], what: &str) -> Result<String> {
         } else {
             line
         };
-        return fail(format!("{what} failed: {detail}"));
+        return fail(tr!("{0} failed: {1}", what, detail));
     }
     Ok(result.out)
 }

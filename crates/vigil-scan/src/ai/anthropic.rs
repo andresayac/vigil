@@ -4,6 +4,7 @@
 
 use std::io::{BufRead, BufReader};
 use std::time::Duration;
+use vigil_i18n::tr;
 
 use serde_json::{Map, Value, json};
 
@@ -104,7 +105,7 @@ pub(super) fn complete(
                 attempt += 1;
                 continue;
             }
-            Err(_) => return Err(failed(format!("could not connect to {base}"))),
+            Err(_) => return Err(failed(tr!("could not connect to {0}", base))),
         };
         let status = response.status().as_u16();
         if (200..300).contains(&status) {
@@ -140,13 +141,13 @@ pub(super) fn complete(
             continue;
         }
         return Err(failed(match status {
-            401 => "the API rejected the key (check it in Settings or ANTHROPIC_API_KEY)".to_string(),
-            403 => format!("the key does not have permission for this model: {message}"),
-            404 => format!("model not found: {}", provider.model),
-            429 => "rate limit reached; try again in a few minutes".to_string(),
-            400 => format!("request rejected by the API: {message}"),
-            301..=308 => "the API answered with a redirect, which is not followed".to_string(),
-            _ => format!("API error {status}: {message}"),
+            401 => tr!("the API rejected the key (check it in Settings or ANTHROPIC_API_KEY)"),
+            403 => tr!("the key does not have permission for this model: {0}", message),
+            404 => tr!("model not found: {0}", provider.model),
+            429 => tr!("rate limit reached; try again in a few minutes"),
+            400 => tr!("request rejected by the API: {0}", message),
+            301..=308 => tr!("the API answered with a redirect, which is not followed"),
+            _ => tr!("API error {0}: {1}", status, message),
         }));
     }
 }
@@ -166,12 +167,12 @@ fn read_stream(provider: &Provider, mut response: ureq::http::Response<ureq::Bod
         line.clear();
         let read = lines
             .read_line(&mut line)
-            .map_err(|_| failed("the connection to the Anthropic API was interrupted"))?;
+            .map_err(|_| failed(tr!("the connection to the Anthropic API was interrupted")))?;
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if read == 0 || trimmed.is_empty() {
             if !data.is_empty() {
                 let event: Value =
-                    serde_json::from_str(&data).map_err(|e| failed(format!("the API returned invalid JSON: {e}")))?;
+                    serde_json::from_str(&data).map_err(|e| failed(tr!("the API returned invalid JSON: {0}", e)))?;
                 data.clear();
                 match event.at("type").as_str().unwrap_or("") {
                     "message_start" => {
@@ -211,7 +212,7 @@ fn read_stream(provider: &Provider, mut response: ureq::http::Response<ureq::Bod
                     }
                     "error" => {
                         let message = text(event.at("error").at("message"));
-                        return Err(failed(format!("API error: {}", clip(&message, 300))));
+                        return Err(failed(tr!("API error: {0}", clip(&message, 300))));
                     }
                     _ => {}
                 }
@@ -237,12 +238,12 @@ fn read_stream(provider: &Provider, mut response: ureq::http::Response<ureq::Bod
     );
     match stop_reason.as_str() {
         Some("refusal") => {
-            return Err(AiError::Refusal(format!(
-                "the model refused the analysis (category: {})",
+            return Err(AiError::Refusal(tr!(
+                "the model refused the analysis (category: {0})",
                 str_of(stop_details.at("category"))
             )));
         }
-        Some("max_tokens") => return Err(AiError::Truncated("the response was cut off by the token limit".into())),
+        Some("max_tokens") => return Err(AiError::Truncated(tr!("the response was cut off by the token limit"))),
         _ => {}
     }
     // After a server-side fallback the answer is what follows the last `fallback` block.
@@ -256,7 +257,7 @@ fn read_stream(provider: &Provider, mut response: ureq::http::Response<ureq::Bod
         .map(|(.., t)| t.as_str())
         .unwrap_or("");
     if answer.is_empty() {
-        return Err(failed("the API returned no text"));
+        return Err(failed(tr!("the API returned no text")));
     }
     match serde_json::from_str::<Value>(answer) {
         Ok(value) => Ok(value),
@@ -276,13 +277,13 @@ pub(super) fn models(base: &str, auth: &ApiAuth) -> Result<Vec<String>, String> 
         ApiAuth::Bearer(token) => request.header("authorization", format!("Bearer {token}")),
         ApiAuth::None => request,
     };
-    let mut response = request.call().map_err(|_| format!("could not connect to {base}"))?;
+    let mut response = request.call().map_err(|_| tr!("could not connect to {0}", base))?;
     let status = response.status().as_u16();
     let body = net::read_capped(&mut response, base).map_err(|e| e.to_string())?;
     if !(200..300).contains(&status) {
         return Err(net::status_error(base, status, "", &body).to_string());
     }
-    let parsed: Value = serde_json::from_str(&body).map_err(|e| format!("invalid answer from {base}: {e}"))?;
+    let parsed: Value = serde_json::from_str(&body).map_err(|e| tr!("invalid answer from {0}: {1}", base, e))?;
     let mut names: Vec<String> = crate::lenient::list(parsed.at("data"))
         .iter()
         .filter_map(|m| m.at("id").as_str().map(str::to_string))

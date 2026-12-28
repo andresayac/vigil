@@ -7,6 +7,7 @@
 //! recognized by their RID (500, 501) for the same reason; they can also be renamed.
 
 use std::path::PathBuf;
+use vigil_i18n::tr;
 
 use serde::Serialize;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
@@ -435,7 +436,7 @@ fn read_accounts() -> Result<Vec<LocalAccount>, String> {
     };
     let buffer = NetBuffer(buffer);
     if status != NERR_Success || buffer.0.is_null() {
-        return Err(format!("could not list the local accounts (error {status})"));
+        return Err(tr!("could not list the local accounts (error {0})", status));
     }
     // SAFETY: on success the buffer holds `read` USER_INFO_0 entries.
     let names: Vec<String> = unsafe { std::slice::from_raw_parts(buffer.0.cast::<USER_INFO_0>(), read as usize) }
@@ -529,7 +530,7 @@ fn read_group(sid: &str) -> Group {
         ..Group::default()
     };
     let Some(name) = group_name(sid) else {
-        group.error = format!("the group {sid} does not exist");
+        group.error = tr!("the group {0} does not exist", sid);
         return group;
     };
     group.name = name.clone();
@@ -551,7 +552,7 @@ fn read_group(sid: &str) -> Group {
     };
     let buffer = NetBuffer(buffer);
     if status != NERR_Success {
-        group.error = format!("could not read the members of {} (error {status})", group.name);
+        group.error = tr!("could not read the members of {0} (error {1})", group.name, status);
         return group;
     }
     if buffer.0.is_null() {
@@ -639,7 +640,7 @@ fn read_sessions(current: u32) -> Result<Vec<Session>, String> {
     let mut count = 0u32;
     // SAFETY: `list` receives an array of `count` WTS_SESSION_INFOW freed with WTSFreeMemory.
     unsafe { WTSEnumerateSessionsW(None, 0, 1, &mut list, &mut count) }
-        .map_err(|e| format!("could not list the sessions: {}", e.message()))?;
+        .map_err(|e| tr!("could not list the sessions: {0}", e.message()))?;
     let _owned = WtsBuffer(PWSTR(list.cast()), 0);
     if list.is_null() {
         return Ok(Vec::new());

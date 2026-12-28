@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::mpsc;
 use std::time::Duration;
+use vigil_i18n::tr;
 
 use serde::Serialize;
 use windows::Win32::Foundation::{HLOCAL, LocalFree, SYSTEMTIME};
@@ -149,11 +150,11 @@ pub fn list() -> Result<Vec<ScheduledTask>, SysError> {
         .spawn(move || {
             let _ = tx.send(read_all());
         })
-        .map_err(|e| SysError::new(format!("could not start reading scheduled tasks: {e}"), 0))?;
+        .map_err(|e| SysError::new(tr!("could not start reading scheduled tasks: {0}", e), 0))?;
     match rx.recv_timeout(TIMEOUT) {
         Ok(result) => result,
-        Err(mpsc::RecvTimeoutError::Timeout) => Err(SysError::new("Task Scheduler did not answer in time", 0)),
-        Err(mpsc::RecvTimeoutError::Disconnected) => Err(SysError::new("reading scheduled tasks failed", 0)),
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(SysError::new(tr!("Task Scheduler did not answer in time"), 0)),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(SysError::new(tr!("reading scheduled tasks failed"), 0)),
     }
 }
 
@@ -175,30 +176,31 @@ pub fn definition(path: &str) -> Result<String, SysError> {
             }
             let _ = tx.send(result);
         })
-        .map_err(|e| SysError::new(format!("could not start reading the scheduled task: {e}"), 0))?;
+        .map_err(|e| SysError::new(tr!("could not start reading the scheduled task: {0}", e), 0))?;
     match rx.recv_timeout(TIMEOUT) {
         Ok(result) => result,
-        Err(mpsc::RecvTimeoutError::Timeout) => Err(SysError::new("Task Scheduler did not answer in time", 0)),
-        Err(mpsc::RecvTimeoutError::Disconnected) => Err(SysError::new("reading the scheduled task failed", 0)),
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(SysError::new(tr!("Task Scheduler did not answer in time"), 0)),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(SysError::new(tr!("reading the scheduled task failed"), 0)),
     }
 }
 
 fn read_definition(path: &str) -> Result<String, SysError> {
     // SAFETY: creates the in-process Task Scheduler object; released when dropped.
     let service: ITaskService = unsafe { CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER) }
-        .map_err(|e| SysError::from_windows("Task Scheduler is not available", &e))?;
+        .map_err(|e| SysError::from_windows(&tr!("Task Scheduler is not available"), &e))?;
     let empty = VARIANT::default();
     // SAFETY: empty VARIANTs connect to this computer as the current user.
     unsafe { service.Connect(&empty, &empty, &empty, &empty) }
-        .map_err(|e| SysError::from_windows("could not connect to Task Scheduler", &e))?;
+        .map_err(|e| SysError::from_windows(&tr!("could not connect to Task Scheduler"), &e))?;
     // SAFETY: plain calls on valid interfaces; the BSTRs outlive them.
     let root = unsafe { service.GetFolder(&BSTR::from("\\")) }
-        .map_err(|e| SysError::from_windows("could not open the Task Scheduler library", &e))?;
+        .map_err(|e| SysError::from_windows(&tr!("could not open the Task Scheduler library"), &e))?;
     // SAFETY: as above; a path relative to the root folder finds the task in any folder.
     let task = unsafe { root.GetTask(&BSTR::from(path)) }
-        .map_err(|e| SysError::from_windows("the scheduled task was not found", &e))?;
+        .map_err(|e| SysError::from_windows(&tr!("the scheduled task was not found"), &e))?;
     // SAFETY: plain property read on a valid interface.
-    let xml = unsafe { task.Xml() }.map_err(|e| SysError::from_windows("the task definition could not be read", &e))?;
+    let xml =
+        unsafe { task.Xml() }.map_err(|e| SysError::from_windows(&tr!("the task definition could not be read"), &e))?;
     Ok(xml.to_string())
 }
 
@@ -279,14 +281,14 @@ fn read_all() -> Result<Vec<ScheduledTask>, SysError> {
 fn read_library() -> Result<Vec<ScheduledTask>, SysError> {
     // SAFETY: creates the in-process Task Scheduler object; released when dropped.
     let service: ITaskService = unsafe { CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER) }
-        .map_err(|e| SysError::from_windows("Task Scheduler is not available", &e))?;
+        .map_err(|e| SysError::from_windows(&tr!("Task Scheduler is not available"), &e))?;
     let empty = VARIANT::default();
     // SAFETY: empty VARIANTs connect to this computer as the current user.
     unsafe { service.Connect(&empty, &empty, &empty, &empty) }
-        .map_err(|e| SysError::from_windows("could not connect to Task Scheduler", &e))?;
+        .map_err(|e| SysError::from_windows(&tr!("could not connect to Task Scheduler"), &e))?;
     // SAFETY: plain call on a valid interface; the BSTR outlives it.
     let root = unsafe { service.GetFolder(&BSTR::from("\\")) }
-        .map_err(|e| SysError::from_windows("could not open the Task Scheduler library", &e))?;
+        .map_err(|e| SysError::from_windows(&tr!("could not open the Task Scheduler library"), &e))?;
     let mut reader = Reader::default();
     let mut tasks = Vec::new();
     reader.walk(&root, 0, &mut tasks);

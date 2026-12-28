@@ -11,11 +11,12 @@ use gpui_kit::{
 use serde_json::{Value, json};
 use vigil_core::state::AppState;
 
-use crate::app::Ctx;
+use crate::app::{Ctx, Focus};
 use crate::data::{self, Src};
 use crate::format::num;
 use crate::i18n::{t, tf, tn};
 use crate::icons;
+use crate::pages::Page;
 use crate::pages::common::{self, Acting, Acts, when, when_ms};
 use crate::theme::{Tokens, tokens};
 use crate::ui;
@@ -124,20 +125,28 @@ fn hint_text(h: &Value) -> (String, String) {
     }
 }
 
-impl UpdatesPage {
-    pub fn new(ctx: Ctx, cx: &mut Context<Self>) -> Self {
-        let mut page = Self {
+impl Page for UpdatesPage {
+    fn build(ctx: Ctx, _: &mut Window, _: &mut Context<Self>) -> Self {
+        Self {
             ctx,
             data: None,
             loading: false,
             error: None,
             all_history: false,
             acting: Acting::default(),
-        };
-        page.load(cx);
-        page
+        }
     }
 
+    fn opened(&mut self, _: Option<Focus>, _: &mut Window, cx: &mut Context<Self>) {
+        self.load(cx);
+    }
+
+    fn closed(&mut self, _: &mut Context<Self>) {
+        self.acting.seen();
+    }
+}
+
+impl UpdatesPage {
     fn load(&mut self, cx: &mut Context<Self>) {
         self.loading = true;
         let core = self.ctx.core.clone();

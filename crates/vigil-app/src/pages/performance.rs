@@ -6,29 +6,24 @@
 //! hardware facts and the processes using the resource most. Charts are drawn on a GPUI canvas.
 
 use std::collections::HashMap;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, Div, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, App, Bounds, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
     PathBuilder, Pixels, Render, Role, StatefulInteractiveElement, Styled, Subscription, Window, canvas, div, point,
     px,
 };
-use vigil_core::state::AppState;
 use vigil_maint::hardware::Hardware;
 use vigil_sys::metrics::Snapshot;
 use vigil_sys::process::ProcessRow;
 
+use crate::app::{Ctx, Focus};
 use crate::format::{num, pct, size};
 use crate::i18n::{t, tf, tn};
-use crate::live::Live;
-use crate::pages::common;
+use crate::pages::{Page, common};
 use crate::theme::{FONT_DISPLAY, RADIUS, RADIUS_CARD, Tokens, tokens};
 use crate::ui;
-
-/// What the page asks the shell to do: show a process on the Processes page.
-pub type ShowProcess = Rc<dyn Fn(u32, &mut Window, &mut App)>;
 
 /// The time ranges, in seconds.
 const RANGES: [usize; 3] = [60, 120, 300];
@@ -206,45 +201,43 @@ struct Frozen {
     processes: Vec<ProcessRow>,
 }
 
-thread_local! {
-    static FIRST: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
-}
-
-/// The resource the next Performance page selects first (from an Overview tile).
-pub fn select(key: &str, _cx: &mut App) {
-    FIRST.with(|f| *f.borrow_mut() = Some(key.to_string()));
-}
-
 pub struct PerformancePage {
-    live: Entity<Live>,
+    ctx: Ctx,
     selected: String,
     range: usize,
     paused: Option<Frozen>,
     hardware: Option<Arc<Hardware>>,
     cpu_name: String,
-    on_show: ShowProcess,
     _subscription: Subscription,
 }
 
-impl PerformancePage {
-    pub fn new(live: Entity<Live>, core: Option<Arc<AppState>>, on_show: ShowProcess, cx: &mut Context<Self>) -> Self {
-        let subscription = cx.observe(&live, |this, _, cx| {
+impl Page for PerformancePage {
+    fn build(ctx: Ctx, _: &mut Window, cx: &mut Context<Self>) -> Self {
+        let subscription = cx.observe(&ctx.live, |this, _, cx| {
             if this.paused.is_none() {
                 cx.notify();
             }
         });
-        let mut page = Self {
-            live,
-            selected: FIRST.with(|f| f.borrow_mut().take()).unwrap_or_else(|| "cpu".into()),
+        Self {
+            ctx,
+            selected: "cpu".into(),
             range: RANGES[0],
             paused: None,
             hardware: None,
             cpu_name: String::new(),
-            on_show,
             _subscription: subscription,
-        };
+        }
+    }
+
+    fn opened(&mut self, focus: Option<Focus>, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Focus::Resource(key)) = focus {
+            self.selected = key;
+        }
         // Hardware facts (models, slots, disk health) are read once; it takes a few seconds.
-        match core {
+        if self.hardware.is_some() {
+            return;
+        }
+        match self.ctx.core.clone() {
             Some(core) => common::read(
                 cx,
                 move || (core.hardware(false).ok(), vigil_sys::metrics::cpu_name()),
@@ -253,16 +246,17 @@ impl PerformancePage {
                     page.cpu_name = name;
                 },
             ),
-            None => page.cpu_name = "Contoso C9 7950 16-Core Processor".into(),
+            None => self.cpu_name = "Contoso C9 7950 16-Core Processor".into(),
         }
-        page
     }
+}
 
+impl PerformancePage {
     fn frozen(&self, cx: &App) -> Frozen {
         if let Some(frozen) = &self.paused {
             return frozen.clone();
         }
-        let live = self.live.read(cx);
+        let live = self.ctx.live.read(cx);
         Frozen {
             snapshot: live.snapshot.clone(),
             cpu: live.cpu.iter().map(|v| f64::from(*v)).collect(),
@@ -821,7 +815,7 @@ impl PerformancePage {
         };
         items.sort_by(|a, b| b.1.total_cmp(&a.1));
         items.truncate(8);
-        let on_show = Rc::clone(&self.on_show);
+        let ctx = self.ctx.clone();
         let tk = *tk;
         div()
             .pt_2()
@@ -839,7 +833,7 @@ impl PerformancePage {
             )
             .children(items.into_iter().enumerate().map(move |(i, (row, _, text))| {
                 let pid = row.pid;
-                let show = Rc::clone(&on_show);
+                let ctx = ctx.clone();
                 div()
                     .flex()
                     .items_center()
@@ -861,7 +855,9 @@ impl PerformancePage {
                         ui::FButton::new(("show", i), ui::Kind::Subtle)
                             .label(t("perf.showInProcesses"))
                             .h(px(26.))
-                            .on_click(move |_, window, cx| show(pid, window, cx)),
+                            .on_click(move |_, window, cx| {
+                                ctx.go_to("processes", Some(Focus::Process(pid)), window, cx);
+                            }),
                     )
             }))
             .when(!note.is_empty(), |this| {

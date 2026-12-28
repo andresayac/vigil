@@ -307,7 +307,7 @@ pub fn restore_quarantined(qid: &str, store: &Store) -> Result<String> {
     let _ = fs::remove_file(&blob);
     let _ = fs::remove_file(&meta_path);
     let name = meta.get("name").and_then(Value::as_str).unwrap_or(qid);
-    Ok(format!("restored {name} to {target}"))
+    Ok(tr!("restored {0} to {1}", name, target))
 }
 
 /// `C:\...`: a drive letter and an absolute path (no `\\?\`, UNC or device names).

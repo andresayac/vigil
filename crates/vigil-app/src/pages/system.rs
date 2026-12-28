@@ -8,10 +8,11 @@ use gpui_kit::{
 };
 use serde_json::Value;
 
-use crate::app::Ctx;
+use crate::app::{Ctx, Focus};
 use crate::data::{self, Src};
 use crate::format::{num, size};
 use crate::i18n::{t, tf, tn};
+use crate::pages::Page;
 use crate::pages::common::{self, when};
 use crate::pages::dates;
 use crate::pages::labels::state_color;
@@ -35,10 +36,10 @@ fn day(iso: &str) -> String {
     if iso.len() < 10 { "—".into() } else { when(&iso[..10]) }
 }
 
-impl SystemPage {
-    pub fn new(ctx: Ctx, cx: &mut Context<Self>) -> Self {
+impl Page for SystemPage {
+    fn build(ctx: Ctx, _: &mut Window, cx: &mut Context<Self>) -> Self {
         let subscriptions = vec![cx.observe(&ctx.live, |_, _, cx| cx.notify())];
-        let mut page = Self {
+        Self {
             ctx,
             hardware: None,
             insights: Vec::new(),
@@ -48,11 +49,15 @@ impl SystemPage {
             error: None,
             copied: false,
             _subscriptions: subscriptions,
-        };
-        page.load(false, cx);
-        page
+        }
     }
 
+    fn opened(&mut self, _: Option<Focus>, _: &mut Window, cx: &mut Context<Self>) {
+        self.load(false, cx);
+    }
+}
+
+impl SystemPage {
     fn load(&mut self, force: bool, cx: &mut Context<Self>) {
         self.loading = true;
         let core = self.ctx.core.clone();

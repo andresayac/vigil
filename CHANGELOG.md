@@ -4,9 +4,14 @@ Each release's full notes are on the repository's Releases page.
 
 ## Unreleased — redesign
 
-- The navigation has eight sections instead of 24 pages in one list: Home, Assistant, Security, Live, Cleanup,
-  Apps, System and Activity. A section shows its pages as tabs under its title and opens on the one used last;
-  Security shows how many findings to act on and Activity the unread alerts.
+- The navigation has eight sections instead of 24 pages in one list: Home, Assistant, Security, Live, Apps,
+  Maintenance, System and History. A section shows its pages as tabs under its title and opens on the one used last;
+  Security counts the findings to act on and the alerts not read yet, and each tab shows its own.
+- Pages come back as they were left: search, sort order, selection, and work in progress (a space analysis or a
+  search for duplicates goes on while another page is open).
+- A scan can be stopped while it collects.
+- Power and battery: the power plans and hibernation are here, next to the battery and what wakes the computer.
+  Optimize keeps memory, gaming and drives, and leads to the pages that manage what starts with Windows.
 - Assistant: questions about the computer in your own words, answered by the AI agent chosen in Settings with
   Vigil's read-only tools (the same consent, destination and anonymization as Investigate with AI). It suggests a
   question for each section, shows what the agent read and links to the pages where you act; it never changes
@@ -21,6 +26,8 @@ Each release's full notes are on the repository's Releases page.
 - Tables: **Sort by** over every table (and in the Processes command bar) lists each column both ways; the sorted
   column shows an arrow. A header click sorts numbers largest first, dates newest first and text from A to Z,
   then the other way, then back to the original order. History and Quarantine now sort by the date itself.
+- Every error is in the window's language: what Windows, the AI provider, VirusTotal, a cleanup or an undo answered
+  used to come in English.
 
 ## 2.6.0 — 2026-11-22
 

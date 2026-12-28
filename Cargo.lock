@@ -6968,6 +6968,7 @@ dependencies = [
  "serde_json",
  "sha1_smol",
  "sha2 0.10.9",
+ "vigil-i18n",
  "vigil-testkit",
  "windows 0.62.2",
 ]

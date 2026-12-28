@@ -16,8 +16,10 @@ use vigil_core::requests::Request;
 use vigil_core::state::AppState;
 use vigil_sys::services::Service;
 
+use crate::app::{Ctx, Focus};
 use crate::i18n::{t, tf};
 use crate::icons;
+use crate::pages::Page;
 use crate::pages::common::{self, Acting, Acts};
 use crate::theme::{Tokens, tokens};
 use crate::ui;
@@ -82,8 +84,7 @@ pub struct ServicesPage {
     running_only: bool,
     loading: bool,
     error: Option<String>,
-    core: Option<Arc<AppState>>,
-    elevated: bool,
+    ctx: Ctx,
     acting: Acting,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -94,15 +95,15 @@ impl Acts for ServicesPage {
         &mut self.acting
     }
     fn core(&self) -> Option<Arc<AppState>> {
-        self.core.clone()
+        self.ctx.core.clone()
     }
     fn after(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.load(cx);
     }
 }
 
-impl ServicesPage {
-    pub fn new(core: Option<Arc<AppState>>, elevated: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+impl Page for ServicesPage {
+    fn build(ctx: Ctx, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let cols = vec![
             GridCol::new("displayName", t("services.displayName"), 300.),
             GridCol::new("name", t("services.name"), 170.),
@@ -118,7 +119,6 @@ impl ServicesPage {
                 .col_movable(false)
         });
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("services.filter")));
-        grid::seed(&search, &table, window, cx);
         let subscriptions = vec![
             cx.observe(&table, |_, _, cx| cx.notify()),
             cx.subscribe(&search, |this, input, event: &InputEvent, cx| {
@@ -132,26 +132,34 @@ impl ServicesPage {
                 }
             }),
         ];
-        let mut page = Self {
+        Self {
             rows: Vec::new(),
             table,
             search,
             running_only: false,
             loading: false,
             error: None,
-            core,
-            elevated,
+            ctx,
             acting: Acting::default(),
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
-        };
-        window.focus(&page.focus, cx);
-        page.load(cx);
-        page
+        }
     }
 
+    fn opened(&mut self, focus: Option<Focus>, window: &mut Window, cx: &mut Context<Self>) {
+        grid::search_for(focus, &self.search, &self.table, window, cx);
+        window.focus(&self.focus, cx);
+        self.load(cx);
+    }
+
+    fn closed(&mut self, _: &mut Context<Self>) {
+        self.acting.seen();
+    }
+}
+
+impl ServicesPage {
     fn load(&mut self, cx: &mut Context<Self>) {
-        if self.core.is_none() {
+        if self.ctx.core.is_none() {
             self.rows = crate::demo_pages::services();
             crate::search::remember_services(self.rows.iter().map(|r| &r.service));
             self.fill(cx);
@@ -263,7 +271,7 @@ impl ServicesPage {
         };
         let note = if row.protected {
             t("services.protectedNote")
-        } else if !self.elevated {
+        } else if !self.ctx.elevated {
             t("services.adminNote")
         } else if s.start_type == "disabled" && s.state == "stopped" {
             t("services.disabledNote")
@@ -334,7 +342,7 @@ impl Render for ServicesPage {
         let tk = *tokens(cx);
         let current = self.current(cx);
         let busy = self.acting.busy;
-        let locked = current.as_ref().is_none_or(|r| r.protected) || !self.elevated || busy;
+        let locked = current.as_ref().is_none_or(|r| r.protected) || !self.ctx.elevated || busy;
         let state = current.as_ref().map(|r| r.service.state.clone()).unwrap_or_default();
         let start = current
             .as_ref()

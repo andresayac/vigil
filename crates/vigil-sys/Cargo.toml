@@ -14,6 +14,7 @@ vigil-testkit = { path = "../vigil-testkit" }
 serde_json = "1"
 
 [dependencies]
+vigil-i18n = { path = "../vigil-i18n" }
 serde = { version = "1", features = ["derive"] }
 sha1_smol = "1"
 sha2 = "0.10"

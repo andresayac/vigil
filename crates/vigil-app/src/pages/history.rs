@@ -13,8 +13,10 @@ use serde_json::Value;
 use vigil_core::requests::Request;
 use vigil_core::state::AppState;
 
+use crate::app::{Ctx, Focus};
 use crate::i18n::{t, tf};
 use crate::icons;
+use crate::pages::Page;
 use crate::pages::common::{self, Acting, Acts};
 use crate::theme::tokens;
 use crate::ui;
@@ -116,8 +118,7 @@ fn row(e: &Entry, tk: &crate::theme::Tokens) -> GridRow {
 pub struct HistoryPage {
     entries: Vec<Entry>,
     table: Entity<TableState<Grid>>,
-    core: Option<Arc<AppState>>,
-    elevated: bool,
+    ctx: Ctx,
     acting: Acting,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -128,15 +129,15 @@ impl Acts for HistoryPage {
         &mut self.acting
     }
     fn core(&self) -> Option<Arc<AppState>> {
-        self.core.clone()
+        self.ctx.core.clone()
     }
     fn after(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.load(cx);
     }
 }
 
-impl HistoryPage {
-    pub fn new(core: Option<Arc<AppState>>, elevated: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+impl Page for HistoryPage {
+    fn build(ctx: Ctx, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let cols = vec![
             GridCol::new("when", t("history.when"), 150.).date(),
             GridCol::new("action", t("history.action"), 220.),
@@ -151,22 +152,29 @@ impl HistoryPage {
                 .sortable(false)
         });
         let subscriptions = vec![cx.observe(&table, |_, _, cx| cx.notify())];
-        let mut page = Self {
+        Self {
             entries: Vec::new(),
             table,
-            core,
-            elevated,
+            ctx,
             acting: Acting::default(),
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
-        };
-        window.focus(&page.focus, cx);
-        page.load(cx);
-        page
+        }
     }
 
+    fn opened(&mut self, _: Option<Focus>, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        self.load(cx);
+    }
+
+    fn closed(&mut self, _: &mut Context<Self>) {
+        self.acting.seen();
+    }
+}
+
+impl HistoryPage {
     fn load(&mut self, cx: &mut Context<Self>) {
-        match self.core.clone() {
+        match self.ctx.core.clone() {
             None => {
                 self.entries = crate::demo_pages::history();
                 self.fill(cx);
@@ -227,13 +235,13 @@ impl Render for HistoryPage {
         let tk = *tokens(cx);
         let current = self.current(cx);
         let busy = self.acting.busy;
-        let can_undo = current.as_ref().is_some_and(|e| e.can_undo) && !busy && self.elevated;
+        let can_undo = current.as_ref().is_some_and(|e| e.can_undo) && !busy && self.ctx.elevated;
         let batch = current.as_ref().and_then(|e| e.batch.clone());
         let batch_undoable = batch
             .as_ref()
             .is_some_and(|b| self.entries.iter().any(|e| e.batch.as_ref() == Some(b) && e.can_undo))
             && !busy
-            && self.elevated;
+            && self.ctx.elevated;
         let root = div()
             .track_focus(&self.focus)
             .size_full()

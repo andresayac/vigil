@@ -218,8 +218,8 @@ fn run(name: &str, command: Command, stdin: Option<&str>, timeout: Duration) -> 
     not_elevated(name)?;
     match run_child(command, stdin, timeout, &AtomicBool::new(false)) {
         Ok(finished) => Ok(finished),
-        Err(ChildError::Timeout | ChildError::Cancelled) => Err(failed(format!("{name} did not respond in time"))),
-        Err(ChildError::Spawn(error)) => Err(failed(format!("could not run {name}: {error}"))),
+        Err(ChildError::Timeout | ChildError::Cancelled) => Err(failed(tr!("{0} did not respond in time", name))),
+        Err(ChildError::Spawn(error)) => Err(failed(tr!("could not run {0}: {1}", name, error))),
     }
 }
 
@@ -228,8 +228,10 @@ fn unexpected(name: &str, finished: &Finished) -> AiError {
     let stderr = String::from_utf8_lossy(&finished.stderr);
     let detail = if strip(&stderr).is_empty() { stdout } else { stderr };
     let code = finished.code.map_or_else(|| "none".to_string(), |c| c.to_string());
-    failed(format!(
-        "unexpected response from {name} (exit code {code}): {}",
+    failed(tr!(
+        "unexpected response from {0} (exit code {1}): {2}",
+        name,
+        code,
         last(strip(&detail), 400)
     ))
 }
@@ -243,8 +245,8 @@ fn help_text(launcher: &Launcher, args: &[&str], name: &str) -> Result<String, S
     command.args(args);
     clean_env(&mut command);
     let finished = run_child(command, None, Duration::from_secs(60), &AtomicBool::new(false)).map_err(|e| match e {
-        ChildError::Spawn(error) => format!("could not run {name}: {error}"),
-        _ => format!("could not run {name}: it did not answer in time"),
+        ChildError::Spawn(error) => tr!("could not run {0}: {1}", name, error),
+        _ => tr!("could not run {0}: it did not answer in time", name),
     })?;
     Ok(format!(
         "{}\n{}",
@@ -316,9 +318,11 @@ pub(super) fn claude_flags(launcher: &Launcher) -> Result<BTreeSet<String>, Stri
         .filter(|f| !flags.contains(*f))
         .collect();
     if !missing.is_empty() {
-        return Err(format!(
-            "this version of Claude Code does not support {}; update it with `claude update`",
-            missing.join(", ")
+        return Err(tr!(
+            "this version of {0} does not support {1}; update it with `{2}`",
+            "Claude Code",
+            missing.join(", "),
+            "claude update"
         ));
     }
     Ok(flags)
@@ -362,7 +366,7 @@ pub(super) fn claude_complete(
         command.arg("--effort").arg(&provider.effort);
     }
     clean_env(&mut command);
-    let cwd = TempDir::create("vigil-ai-").map_err(|e| failed(format!("could not run Claude Code: {e}")))?;
+    let cwd = TempDir::create("vigil-ai-").map_err(|e| failed(tr!("could not run {0}: {1}", "Claude Code", e)))?;
     command.current_dir(cwd.path());
     let finished = run("Claude Code", command, Some(&user), ANSWER_TIMEOUT)?;
     drop(cwd);
@@ -385,19 +389,20 @@ fn claude_answer(provider: &Provider, finished: &Finished) -> Result<Value, AiEr
         as_number(result.at("total_cost_usd")).unwrap_or(0.0),
     );
     if result.at("stop_reason").as_str() == Some("refusal") || truthy(result.at("safety_stops")) {
-        return Err(AiError::Refusal(
-            "the model refused the analysis because of its safety filters".into(),
-        ));
+        return Err(AiError::Refusal(tr!(
+            "the model refused the analysis because of its safety filters"
+        )));
     }
     let subtype_ok = matches!(result.at("subtype"), Value::Null) || result.at("subtype").as_str() == Some("success");
     if truthy(result.at("is_error")) || !subtype_ok {
-        return Err(failed(format!(
-            "Claude Code reported an error: {}",
+        return Err(failed(tr!(
+            "{0} reported an error: {1}",
+            "Claude Code",
             clip(&crate::lenient::str_of(result.at("result")), 300)
         )));
     }
     if result.at("stop_reason").as_str() == Some("max_tokens") {
-        return Err(AiError::Truncated("the response was cut off by the token limit".into()));
+        return Err(AiError::Truncated(tr!("the response was cut off by the token limit")));
     }
     if let structured @ Value::Object(_) = result.at("structured_output") {
         return Ok(structured.clone());
@@ -461,9 +466,11 @@ pub(super) fn codex_support(launcher: &Launcher) -> Result<CodexSupport, String>
         .filter(|f| !flags.contains(*f))
         .collect();
     if !missing.is_empty() {
-        return Err(format!(
-            "this version of Codex CLI does not support {}; update it with `codex update`",
-            missing.join(", ")
+        return Err(tr!(
+            "this version of {0} does not support {1}; update it with `{2}`",
+            "Codex CLI",
+            missing.join(", "),
+            "codex update"
         ));
     }
     let features = help_text(launcher, &["features", "list"], "Codex CLI").unwrap_or_default();
@@ -487,11 +494,11 @@ pub(super) fn codex_complete(
     user: &str,
     schema: &Value,
 ) -> Result<Value, AiError> {
-    let cwd = TempDir::create("vigil-ai-").map_err(|e| failed(format!("could not run Codex CLI: {e}")))?;
+    let cwd = TempDir::create("vigil-ai-").map_err(|e| failed(tr!("could not run {0}: {1}", "Codex CLI", e)))?;
     let schema_file = cwd.path().join("answer-schema.json");
     let answer_file = cwd.path().join("answer.txt");
     std::fs::write(&schema_file, crate::lenient::dumps_compact(schema))
-        .map_err(|e| failed(format!("could not run Codex CLI: {e}")))?;
+        .map_err(|e| failed(tr!("could not run {0}: {1}", "Codex CLI", e)))?;
     let mut prompt = format!("{system}\n\n{user}");
     let mut command = launcher.command();
     command.arg("exec");
@@ -558,10 +565,14 @@ pub(super) fn gemini_flags(launcher: &Launcher) -> Result<BTreeSet<String>, Stri
         ],
     );
     if !flags.contains("--prompt") || !flags.contains("--output-format") {
-        return Err("this version of Gemini CLI has no headless mode with JSON output; update it".into());
+        return Err(tr!(
+            "this version of Gemini CLI has no headless mode with JSON output; update it"
+        ));
     }
     if !flags.contains("--policy") && !flags.contains("--admin-policy") {
-        return Err("this version of Gemini CLI cannot turn its tools off (no policy engine); update it".into());
+        return Err(tr!(
+            "this version of Gemini CLI cannot turn its tools off (no policy engine); update it"
+        ));
     }
     Ok(flags)
 }
@@ -574,9 +585,9 @@ pub(super) fn gemini_complete(
     user: &str,
     schema: &Value,
 ) -> Result<Value, AiError> {
-    let cwd = TempDir::create("vigil-ai-").map_err(|e| failed(format!("could not run Gemini CLI: {e}")))?;
+    let cwd = TempDir::create("vigil-ai-").map_err(|e| failed(tr!("could not run {0}: {1}", "Gemini CLI", e)))?;
     let policy = cwd.path().join("deny-all-tools.toml");
-    std::fs::write(&policy, GEMINI_DENY_ALL).map_err(|e| failed(format!("could not run Gemini CLI: {e}")))?;
+    std::fs::write(&policy, GEMINI_DENY_ALL).map_err(|e| failed(tr!("could not run {0}: {1}", "Gemini CLI", e)))?;
     let stdin = format!(
         "{system}\n\n{user}\n\nRespond only with a JSON object that conforms to this schema:\n{}",
         dumps_compact_spaced(schema)
@@ -616,7 +627,11 @@ pub(super) fn gemini_complete(
             .at("message")
             .as_str()
             .map_or_else(|| crate::lenient::str_of(result.at("error")), str::to_string);
-        return Err(failed(format!("Gemini CLI reported an error: {}", clip(&message, 300))));
+        return Err(failed(tr!(
+            "{0} reported an error: {1}",
+            "Gemini CLI",
+            clip(&message, 300)
+        )));
     }
     let response = text(result.at("response"));
     if response.trim().is_empty() {
@@ -686,7 +701,7 @@ pub const GEMINI_VIGIL_ONLY: &str = "[[rule]]\nmcpName = \"vigil\"\ndecision = \
 
 fn write_in(dir: &Path, name: &str, text: &str) -> Result<PathBuf, AiError> {
     let path = dir.join(name);
-    std::fs::write(&path, text).map_err(|e| failed(format!("could not prepare the investigation: {e}")))?;
+    std::fs::write(&path, text).map_err(|e| failed(tr!("could not prepare the investigation: {0}", e)))?;
     Ok(path)
 }
 
@@ -694,9 +709,9 @@ fn run_cancellable(name: &str, command: Command, stdin: &str, cancel: &AtomicBoo
     not_elevated(name)?;
     match run_child(command, Some(stdin), ANSWER_TIMEOUT, cancel) {
         Ok(finished) => Ok(finished),
-        Err(ChildError::Cancelled) => Err(failed("the investigation was cancelled")),
-        Err(ChildError::Timeout) => Err(failed(format!("{name} did not respond in time"))),
-        Err(ChildError::Spawn(error)) => Err(failed(format!("could not run {name}: {error}"))),
+        Err(ChildError::Cancelled) => Err(failed(tr!("the investigation was cancelled"))),
+        Err(ChildError::Timeout) => Err(failed(tr!("{0} did not respond in time", name))),
+        Err(ChildError::Spawn(error)) => Err(failed(tr!("could not run {0}: {1}", name, error))),
     }
 }
 
@@ -714,9 +729,9 @@ pub(super) fn claude_investigate(
     cancel: &AtomicBool,
 ) -> Result<Value, AiError> {
     if !flags.contains("--strict-mcp-config") {
-        return Err(failed(
-            "this version of Claude Code cannot be limited to Vigil's tools (no --strict-mcp-config); update it with `claude update`",
-        ));
+        return Err(failed(tr!(
+            "this version of Claude Code cannot be limited to Vigil's tools (no --strict-mcp-config); update it with `claude update`"
+        )));
     }
     let config = write_in(
         &launch.work,
@@ -834,7 +849,7 @@ pub(super) fn gemini_investigate(
     cancel: &AtomicBool,
 ) -> Result<Value, AiError> {
     let settings_dir = launch.work.join(".gemini");
-    std::fs::create_dir_all(&settings_dir).map_err(|e| failed(format!("could not prepare the investigation: {e}")))?;
+    std::fs::create_dir_all(&settings_dir).map_err(|e| failed(tr!("could not prepare the investigation: {0}", e)))?;
     write_in(
         &settings_dir,
         "settings.json",
@@ -875,8 +890,9 @@ pub(super) fn gemini_investigate(
         _ => return Err(unexpected("Gemini CLI", &finished)),
     };
     if !result.at("error").is_null() {
-        return Err(failed(format!(
-            "Gemini CLI reported an error: {}",
+        return Err(failed(tr!(
+            "{0} reported an error: {1}",
+            "Gemini CLI",
             clip(&crate::lenient::str_of(result.at("error")), 300)
         )));
     }

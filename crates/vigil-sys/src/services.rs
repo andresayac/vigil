@@ -3,6 +3,7 @@
 //! each service for configuration queries only. Changes go through the action engine.
 
 use std::ffi::c_void;
+use vigil_i18n::tr;
 
 use serde::Serialize;
 use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_MORE_DATA};
@@ -214,12 +215,9 @@ type Enumerated = (String, String, u32, u32, u32);
 fn open_manager() -> Result<Handle, SysError> {
     // SAFETY: plain call; the handle is owned by `Handle`.
     let manager = unsafe { OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_ENUMERATE_SERVICE) };
-    manager.map(Handle).map_err(|e| {
-        SysError::new(
-            format!("the service list could not be read ({})", e.message()),
-            e.code().0,
-        )
-    })
+    manager
+        .map(Handle)
+        .map_err(|e| SysError::new(tr!("the service list could not be read ({0})", e.message()), e.code().0))
 }
 
 /// Every Win32 service the Service Control Manager lists, with its state.
@@ -254,7 +252,7 @@ fn enumerate(manager: &Handle) -> Result<Vec<Enumerated>, SysError> {
             }
             Err(error) => {
                 return Err(SysError::new(
-                    format!("the service list could not be read ({})", error.message()),
+                    tr!("the service list could not be read ({0})", error.message()),
                     error.code().0,
                 ));
             }

@@ -3,6 +3,7 @@
 //! classic sign of DLL side-loading, and `svchost.exe` rows mean little without their services.
 
 use serde::Serialize;
+use vigil_i18n::tr;
 use windows::Win32::Foundation::{CloseHandle, ERROR_MORE_DATA, HANDLE};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW, TH32CS_SNAPMODULE, TH32CS_SNAPMODULE32,
@@ -53,7 +54,7 @@ pub fn modules(pid: u32) -> Result<Vec<Module>, SysError> {
     // SAFETY: plain call; the handle is owned by `Snapshot`.
     let handle = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid) }.map_err(|e| {
         SysError::new(
-            format!("the modules of process {pid} could not be read ({})", e.message()),
+            tr!("the modules of process {0} could not be read ({1})", pid, e.message()),
             e.code().0,
         )
     })?;
@@ -93,12 +94,8 @@ impl Drop for ServiceManager {
 /// Running Win32 services by hosting process id: (pid, service).
 pub fn running_services() -> Result<Vec<(u32, HostedService)>, SysError> {
     // SAFETY: plain call; the handle is owned by `ServiceManager`.
-    let manager = unsafe { OpenSCManagerW(None, None, SC_MANAGER_ENUMERATE_SERVICE) }.map_err(|e| {
-        SysError::new(
-            format!("the service list could not be read ({})", e.message()),
-            e.code().0,
-        )
-    })?;
+    let manager = unsafe { OpenSCManagerW(None, None, SC_MANAGER_ENUMERATE_SERVICE) }
+        .map_err(|e| SysError::new(tr!("the service list could not be read ({0})", e.message()), e.code().0))?;
     let manager = ServiceManager(manager);
     let mut needed = 0u32;
     let mut count = 0u32;
@@ -133,7 +130,7 @@ pub fn running_services() -> Result<Vec<(u32, HostedService)>, SysError> {
             }
             Err(error) => {
                 return Err(SysError::new(
-                    format!("the service list could not be read ({})", error.message()),
+                    tr!("the service list could not be read ({0})", error.message()),
                     error.code().0,
                 ));
             }

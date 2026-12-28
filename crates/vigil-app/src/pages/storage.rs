@@ -18,10 +18,11 @@ use gpui_kit::{
 use serde_json::{Value, json};
 use vigil_core::state::AppState;
 
-use crate::app::Ctx;
+use crate::app::{Ctx, Focus};
 use crate::data::{self, Src};
 use crate::format::{num, pct, size};
 use crate::i18n::{t, tf, tn};
+use crate::pages::Page;
 use crate::pages::common::{self, Acting, Acts, when};
 use crate::theme::{RADIUS_CARD, Tokens, tokens};
 use crate::ui::kit::{self, J as _};
@@ -91,9 +92,14 @@ impl Acts for StoragePage {
     }
 }
 
-impl StoragePage {
-    pub fn new(ctx: Ctx, cx: &mut Context<Self>) -> Self {
-        let mut page = Self {
+impl Page for StoragePage {
+    fn build(ctx: Ctx, _: &mut Window, _: &mut Context<Self>) -> Self {
+        let dup_root = if ctx.core.is_some() {
+            vigil_core::duplicates::default_folder()
+        } else {
+            data::demo("duplicates").s("root").to_string()
+        };
+        Self {
             ctx,
             drives: Vec::new(),
             tab_space: false,
@@ -113,24 +119,29 @@ impl StoragePage {
             acting: Acting::default(),
             last: "",
             tab_dupes: false,
-            dup_root: String::new(),
+            dup_root,
             dup_min_mb: 1,
             dup_scan: None,
             dup_scanning: false,
             dup_status: t("dupes.hint"),
             dup_checked: BTreeSet::new(),
             dup_removed: BTreeSet::new(),
-        };
-        page.dup_root = if page.ctx.core.is_some() {
-            vigil_core::duplicates::default_folder()
-        } else {
-            data::demo("duplicates").s("root").to_string()
-        };
-        page.load_drives(cx);
-        page.measure(cx);
-        page
+        }
     }
 
+    fn opened(&mut self, _: Option<Focus>, _: &mut Window, cx: &mut Context<Self>) {
+        self.load_drives(cx);
+        if self.targets.is_empty() {
+            self.measure(cx);
+        }
+    }
+
+    fn closed(&mut self, _: &mut Context<Self>) {
+        self.acting.seen();
+    }
+}
+
+impl StoragePage {
     fn load_drives(&mut self, cx: &mut Context<Self>) {
         let core = self.ctx.core.clone();
         common::read(

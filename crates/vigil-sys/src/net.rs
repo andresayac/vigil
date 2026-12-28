@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use vigil_i18n::tr;
 
 use serde::Serialize;
 use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, NO_ERROR};
@@ -363,12 +364,12 @@ fn table<Row: Copy>(kind: Kind, family: u32) -> Result<Vec<Row>, SysError> {
             continue;
         }
         if status != NO_ERROR.0 {
-            return Err(SysError::new("reading the connection table failed", status as i32));
+            return Err(SysError::new(tr!("reading the connection table failed"), status as i32));
         }
         return Ok(rows(nt::as_bytes(&buffer)));
     }
     Err(SysError::new(
-        "the connection table kept growing while it was being read",
+        tr!("the connection table kept growing while it was being read"),
         0,
     ))
 }

@@ -48,12 +48,14 @@ action engine are one language and one process.
   badges and pills, read-outs, meters, a stacked bar chart and a virtualized grid keyed by row identity. They are
   built on gpui-base's primitives, so focus, Tab order, Enter/Space, the disabled state and the accessible role,
   name and state come from the framework.
-- **NavigationView** (`shell.rs`): a hamburger collapses the pane to an icon rail; the selected item has an accent
+- **NavigationView** (`shell/`): a hamburger collapses the pane to an icon rail; the selected item has an accent
   pill; the footer has the administrator status (with "Restart as administrator"), "More" (open a report, export
-  HTML, restore point, Defender, Windows tools, About) and "Settings". The pane lists eight sections (`SECTIONS`),
-  not pages: the content layer shows the section's title (Title, 28 px) with an **Ask** button that opens the
+  HTML, restore point, Defender, Windows tools, About) and "Settings". The pane lists the eight sections (`nav.rs`),
+  never pages: the content layer shows the section's title (Title, 28 px) with an **Ask** button that opens the
   Assistant about the current page, and, for a section with several pages, a TabView-like row of tabs with the
-  brand pill under the selected one. Pages no longer draw their own title (`ui::page_title` keeps only its slot).
+  brand pill under the selected one. A section's number adds up those of its tabs (findings to act on, unread
+  alerts); collapsed, a dot on the icon says something waits. The status bar has the watch's state and, on a page that
+  samples, the CPU and memory in use: never an old figure. `ui::page_title` keeps the slot over a page's own content.
 - **Performance** in Task Manager's layout: the resource list with live thumbnails framed in the resource hue,
   and the selected resource with its chart (labels around the plot, a resource-tinted grid), the memory
   composition bar, the statistics in large figures and the hardware facts; 1, 2 and 5 minute ranges, Pause, and

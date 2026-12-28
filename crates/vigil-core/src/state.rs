@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard};
+use vigil_i18n::tr;
 
 use serde_json::Value;
 use vigil_actions::Store;
@@ -182,8 +183,7 @@ impl AppState {
     /// Opens a saved report (`*-report.json`) as the current one, trusted or to look at only (see
     /// [`AppState::report_trusted`]). Returns whether it is trusted. Blocking.
     pub fn open_report(&self, path: &std::path::Path) -> Result<bool, String> {
-        let analysis =
-            vigil_scan::pipeline::load_report(path).map_err(|e| format!("Could not open the report: {e}"))?;
+        let analysis = vigil_scan::pipeline::load_report(path).map_err(|e| tr!("Could not open the report: {0}", e))?;
         let trusted = self.report_trusted(path);
         if trusted {
             self.set_analysis(analysis, Some(path.to_path_buf()));
@@ -210,7 +210,7 @@ impl AppState {
     /// (`scan-20260101-1005-report.html`).
     pub fn report_html(&self) -> Result<(String, String), String> {
         let inner = self.lock();
-        let analysis = inner.analysis.as_ref().ok_or("Run or open a scan first.")?;
+        let analysis = inner.analysis.as_ref().ok_or(tr!("Run or open a scan first."))?;
         let started = crate::requests::scan_started(inner.analysis_json.as_ref()).unwrap_or("");
         let stamp: String = started
             .chars()

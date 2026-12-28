@@ -144,11 +144,17 @@ installer/              vigil.nsi (the per-machine installer, NSIS), build-setup
 
 ## The window
 
-- `shell.rs` is the NavigationView (sections, the rights, More, Settings) and the content layer; each page is an
-  entity in `src/pages` that reads through `data.rs` (the core, or `data/demo.json` with `--demo`) on the
-  background executor and redraws when its data or the shared `Report` changes (`app.rs`: the loaded report, the
-  scan in progress, the watch's state, navigation between pages).
-- Live pages (Overview, Processes, Performance, Optimize, System) take their numbers from one sampler thread
+- `nav.rs` lists the sections and their pages once: key, icon, what each reads from the live sampler, the words that
+  find it in the palette, and how it is built. The pane, the tabs, the palette, `--page`, the notifications, the
+  README check and the smoke test all go by it.
+- `shell/` is the window's content: the NavigationView (`pane.rs`), the title, tabs and status bar (`frame.rs`), the
+  palette's side (`find.rs`) and opening and exporting reports (`reports.rs`). It builds a page the first time it opens
+  and keeps it: a page (`pages::Page`) is told when it opens, with what to show first (`app::Focus`), and when it
+  closes.
+- Each page in `src/pages` reads through `data.rs` (the core, or `data/demo.json` with `--demo`) on the background
+  executor and redraws when its data or the shared state it shows changes (`app.rs`: `Report`, the loaded report;
+  `Scan`, the scan in progress; `Background`, the watch and Defender's scans).
+- Live pages (Home, Processes, Performance, Optimize) take their numbers from one sampler thread
   (`live.rs`) that runs only while such a page is open and the window is visible.
 - Requests run on their own thread (`actions.rs`) so the confirmation's modal loop never blocks the window; scans,
   the space analysis and the AI investigation report progress through channels.

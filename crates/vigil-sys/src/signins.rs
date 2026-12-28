@@ -10,6 +10,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::mpsc;
 use std::time::Duration;
+use vigil_i18n::tr;
 
 use serde::Serialize;
 
@@ -714,11 +715,11 @@ pub fn read(days: u32, timeout: Duration, is_public: fn(&str) -> bool) -> Result
         .spawn(move || {
             let _ = tx.send(read_now(days, is_public));
         })
-        .map_err(|e| SysError::new(format!("could not start reading the event logs: {e}"), 0))?;
+        .map_err(|e| SysError::new(tr!("could not start reading the event logs: {0}", e), 0))?;
     match rx.recv_timeout(timeout) {
         Ok(result) => Ok(result),
-        Err(mpsc::RecvTimeoutError::Timeout) => Err(SysError::new("the event logs did not answer in time", 0)),
-        Err(mpsc::RecvTimeoutError::Disconnected) => Err(SysError::new("reading the event logs failed", 0)),
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(SysError::new(tr!("the event logs did not answer in time"), 0)),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(SysError::new(tr!("reading the event logs failed"), 0)),
     }
 }
 

@@ -5,6 +5,7 @@
 //! cannot bounce the inventory to another host), and every answer is read with a size cap.
 
 use std::time::Duration;
+use vigil_i18n::tr;
 
 use serde_json::Value;
 
@@ -65,10 +66,10 @@ pub(crate) fn loopback_target(url: &str) -> Option<(u16, bool, bool)> {
 pub fn check_endpoint(url: &str) -> Result<String, String> {
     let url = url.trim().trim_end_matches('/');
     if url.is_empty() {
-        return Err("the endpoint is empty".into());
+        return Err(tr!("the endpoint is empty"));
     }
     if url.len() > 300 || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err("the endpoint is not a valid URL".into());
+        return Err(tr!("the endpoint is not a valid URL"));
     }
     let lower = url.to_ascii_lowercase();
     let (secure, rest) = if let Some(rest) = lower.strip_prefix("https://") {
@@ -76,23 +77,27 @@ pub fn check_endpoint(url: &str) -> Result<String, String> {
     } else if let Some(rest) = lower.strip_prefix("http://") {
         (false, rest)
     } else {
-        return Err("the endpoint must start with https:// (or http:// for a server on this computer)".into());
+        return Err(tr!(
+            "the endpoint must start with https:// (or http:// for a server on this computer)"
+        ));
     };
     let authority = rest.split('/').next().unwrap_or("");
     if authority.is_empty() || authority.contains('@') || rest.contains(['?', '#']) {
-        return Err("the endpoint is not a valid URL".into());
+        return Err(tr!("the endpoint is not a valid URL"));
     }
     let host = host_of(rest);
     if host.is_empty() || !host.chars().all(|c| c.is_ascii_alphanumeric() || "-.[]:".contains(c)) {
-        return Err("the endpoint is not a valid URL".into());
+        return Err(tr!("the endpoint is not a valid URL"));
     }
     if let Some(port) = authority.strip_prefix(host).and_then(|p| p.strip_prefix(':'))
         && port.parse::<u16>().is_err()
     {
-        return Err("the endpoint is not a valid URL".into());
+        return Err(tr!("the endpoint is not a valid URL"));
     }
     if !secure && !is_loopback_url(url) {
-        return Err("plain http:// is only allowed for a server on this computer; use https://".into());
+        return Err(tr!(
+            "plain http:// is only allowed for a server on this computer; use https://"
+        ));
     }
     Ok(url.to_string())
 }
@@ -118,8 +123,9 @@ pub(crate) fn read_capped(response: &mut ureq::http::Response<ureq::Body>, what:
         .limit(MAX_ANSWER_BYTES)
         .read_to_string()
         .map_err(|e| {
-            failed(format!(
-                "could not read the answer of {what}: {}",
+            failed(tr!(
+                "could not read the answer of {0}: {1}",
+                what,
                 clip(&e.to_string(), 200)
             ))
         })
@@ -145,13 +151,13 @@ pub(crate) fn error_message(body: &str) -> String {
 pub(crate) fn status_error(provider: &str, status: u16, model: &str, body: &str) -> AiError {
     let message = error_message(body);
     failed(match status {
-        401 => format!("{provider} rejected the API key; check it in Settings"),
-        403 => format!("{provider} refused the request: {message}"),
-        404 => format!("{provider}: model or endpoint not found ({model})"),
-        429 => format!("{provider}: rate limit or quota reached; try again later"),
-        400 | 422 => format!("{provider} rejected the request: {message}"),
-        301..=308 => format!("{provider} answered with a redirect, which is not followed"),
-        _ => format!("{provider} error {status}: {message}"),
+        401 => tr!("{0} rejected the API key; check it in Settings", provider),
+        403 => tr!("{0} refused the request: {1}", provider, message),
+        404 => tr!("{0}: model or endpoint not found ({1})", provider, model),
+        429 => tr!("{0}: rate limit or quota reached; try again later", provider),
+        400 | 422 => tr!("{0} rejected the request: {1}", provider, message),
+        301..=308 => tr!("{0} answered with a redirect, which is not followed", provider),
+        _ => tr!("{0} error {1}: {2}", provider, status, message),
     })
 }
 

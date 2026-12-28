@@ -6,6 +6,7 @@
 //! the buffer (process names) are resolved only when they point back into the same buffer.
 
 use std::mem::size_of;
+use vigil_i18n::tr;
 
 use windows::Wdk::System::SystemInformation::{NtQuerySystemInformation, SYSTEM_INFORMATION_CLASS};
 
@@ -172,7 +173,7 @@ impl QueryBuffer {
             }
         }
         Err(SysError::new(
-            "the process list kept growing while it was being read",
+            tr!("the process list kept growing while it was being read"),
             0,
         ))
     }

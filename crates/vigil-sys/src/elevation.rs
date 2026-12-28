@@ -1,5 +1,6 @@
 //! Administrator rights: whether this process has them, and starting an elevated copy.
 
+use vigil_i18n::tr;
 use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, HANDLE};
 use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
@@ -40,7 +41,7 @@ pub fn is_elevated() -> bool {
 ///
 /// Ok(true): the elevated copy was started. Ok(false): the user declined the prompt.
 pub fn relaunch_elevated(args: &[&str]) -> Result<bool, SysError> {
-    let exe = std::env::current_exe().map_err(|e| SysError::new(format!("cannot find this program: {e}"), 0))?;
+    let exe = std::env::current_exe().map_err(|e| SysError::new(tr!("cannot find this program: {0}", e), 0))?;
     let directory = exe
         .parent()
         .map(|p| p.to_string_lossy().into_owned())
@@ -63,7 +64,7 @@ pub fn relaunch_elevated(args: &[&str]) -> Result<bool, SysError> {
     match unsafe { ShellExecuteExW(&mut info) } {
         Ok(()) => Ok(true),
         Err(error) if error.code() == ERROR_CANCELLED.to_hresult() => Ok(false),
-        Err(error) => Err(SysError::from_windows("starting the elevated copy", &error)),
+        Err(error) => Err(SysError::from_windows(&tr!("starting the elevated copy"), &error)),
     }
 }
 

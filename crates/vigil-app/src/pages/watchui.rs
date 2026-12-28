@@ -74,20 +74,9 @@ pub fn severity_look(severity: &str, tk: &Tokens) -> (char, Hsla) {
     }
 }
 
-/// The page an alert opens, if it names one.
-pub fn target_label(target: &str) -> Option<&'static str> {
-    Some(match target {
-        "startup" => "page.startup",
-        "services" => "page.services",
-        "tasks" => "page.tasks",
-        "network" => "page.network",
-        "protection" => "page.protection",
-        "posture" => "page.posture",
-        "firewall" => "page.firewall",
-        "accounts" => "page.accounts",
-        "findings" => "page.findings",
-        _ => return None,
-    })
+/// The page an alert opens, if it names another one.
+pub fn target_page(target: &str) -> Option<&'static crate::nav::Page> {
+    crate::nav::page(target).filter(|page| page.key != "alerts")
 }
 
 pub fn kind_label(kind: &str) -> String {
@@ -96,7 +85,7 @@ pub fn kind_label(kind: &str) -> String {
 
 /// The Watching section: the state in its header, then one group with the recent alerts, the
 /// notes and the watch's switches.
-pub fn watch_card(ctx: &Ctx, status: &Value, tk: &Tokens) -> impl IntoElement {
+pub fn watch_card(ctx: &Ctx, status: &Value, tk: &Tokens) -> impl IntoElement + use<> {
     let tk = *tk;
     let recent = status.a("recent").iter().take(4).cloned().collect::<Vec<_>>();
     let unread = status.i("unread");
@@ -160,7 +149,7 @@ pub fn watch_card(ctx: &Ctx, status: &Value, tk: &Tokens) -> impl IntoElement {
                         open_auto_report(&c, window, cx);
                         return;
                     }
-                    let page = if target_label(&target).is_some() {
+                    let page = if target_page(&target).is_some() {
                         target.as_str()
                     } else {
                         "alerts"

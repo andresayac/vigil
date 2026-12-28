@@ -1,6 +1,7 @@
 //! What a clean would remove right now: the files of each target, never entering a link.
 
 use std::path::{Path, PathBuf};
+use vigil_i18n::tr;
 
 use windows::Win32::UI::Shell::{SHQUERYRBINFO, SHQueryRecycleBinW};
 use windows::core::PCWSTR;
@@ -152,7 +153,7 @@ pub fn measure_at(targets: &mut [CleanupTarget], now: f64, progress: &dyn Fn(&st
         if cancel.cancelled() {
             return;
         }
-        progress(&format!("Measuring {}", target.label));
+        progress(&tr!("Measuring {0}", target.label));
         if target.kind == TargetKind::RecycleBin {
             (target.size, target.files) = recycle_bin_size();
             continue;

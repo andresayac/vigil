@@ -25,6 +25,7 @@ use crate::app::{Ctx, Focus, Report};
 use crate::data::{self, Src};
 use crate::i18n::{t, tf, tn};
 use crate::icons;
+use crate::pages::Page;
 use crate::pages::common::{self, Acting, Acts, when};
 use crate::pages::labels::{KINDS, VERDICT_ORDER, kind_label, verdict_label, verdict_rank};
 use crate::theme::{FONT_MONO, tokens};
@@ -50,6 +51,8 @@ pub struct FindingsPage {
     show_ignored: bool,
     only_new: bool,
     ids: Option<(Vec<String>, String)>,
+    /// The finding to select once the report has it.
+    first: Option<String>,
     /// The finding the details show, and its planned actions.
     current: Option<String>,
     plans: Vec<Value>,
@@ -73,7 +76,7 @@ pub struct FindingsPage {
 const GROUP_MIN: usize = 3;
 
 /// Groups of open findings flagged by the same rule, largest first: (name, ids).
-pub(crate) fn groups(items: &[Value], ignored: &[String]) -> Vec<(String, Vec<String>)> {
+pub(crate) fn groups<'a>(items: impl IntoIterator<Item = &'a Value>, ignored: &[String]) -> Vec<(String, Vec<String>)> {
     let mut by_rule: BTreeMap<String, Vec<&Value>> = BTreeMap::new();
     for item in items {
         let id = item.s("id");
@@ -137,23 +140,22 @@ fn presence(item: &Value) -> String {
     }
 }
 
-impl FindingsPage {
-    pub fn new(ctx: Ctx, window: &mut Window, cx: &mut Context<Self>) -> Self {
+/// The verdicts a fresh Findings page shows: everything but what the scan trusts.
+fn default_verdicts() -> BTreeMap<&'static str, bool> {
+    VERDICT_ORDER.iter().map(|v| (*v, *v != "trusted")).collect()
+}
+
+impl Page for FindingsPage {
+    fn build(ctx: Ctx, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let cols = vec![
             GridCol::new("verdict", t("findings.verdict"), 150.),
-            GridCol::new("score", t("findings.score"), 80.).numeric(),
+            GridCol::new("score", t("findings.score"), 96.).numeric(),
             GridCol::new("name", t("findings.name"), 300.),
             GridCol::new("type", t("findings.type"), 110.),
             GridCol::new("presence", t("findings.presence"), 150.),
         ];
-        let empty = if ctx.report.read(cx).analysis.is_some() {
-            t("findings.select")
-        } else {
-            t("findings.runScan")
-        };
-        let table = grid::new_state(empty, cols, window, cx);
+        let table = grid::new_state(t("findings.runScan"), cols, window, cx);
         let (search, searching) = grid::search(&table, t("findings.search"), window, cx);
-        let verdicts = VERDICT_ORDER.iter().map(|v| (*v, *v != "trusted")).collect();
         let subscriptions = vec![
             searching,
             cx.observe(&table, |this, _, cx| this.selection_changed(cx)),
@@ -162,16 +164,17 @@ impl FindingsPage {
                 this.load_plans(cx);
             }),
         ];
-        let mut page = Self {
+        Self {
             ctx,
             table,
             search,
-            verdicts,
+            verdicts: default_verdicts(),
             kind: String::new(),
             show_ignored: false,
             ignored_group: None,
             only_new: false,
             ids: None,
+            first: None,
             current: None,
             plans: Vec::new(),
             items: (u64::MAX, std::sync::Arc::new(Vec::new())),
@@ -182,38 +185,43 @@ impl FindingsPage {
             export_note: None,
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
-        };
-        let focus = page.ctx.report.update(cx, |r, _| r.focus.take());
-        let mut first = None;
+        }
+    }
+
+    fn opened(&mut self, focus: Option<Focus>, window: &mut Window, cx: &mut Context<Self>) {
+        if focus.is_some() {
+            // Something in particular: earlier filters must not hide it.
+            self.verdicts = default_verdicts();
+            self.kind.clear();
+            self.only_new = false;
+            self.ids = None;
+            self.search.update(cx, |s, cx| s.set_value("", window, cx));
+            self.table.update(cx, |table, _| table.delegate_mut().set_filter(""));
+        }
         match focus {
             Some(Focus::Items(ids, caption)) => {
-                first = ids.first().cloned();
-                page.ids = Some((ids, caption));
+                self.first = ids.first().cloned();
+                self.ids = Some((ids, caption));
             }
-            Some(Focus::Item(id)) => {
-                if let Some(v) = page.item(&id, cx).map(|i| i.s("verdict").to_string())
-                    && let Some(key) = VERDICT_ORDER.iter().find(|k| **k == v)
-                {
-                    page.verdicts.insert(key, true);
-                }
-                first = Some(id);
-            }
+            Some(Focus::Item(id)) => self.first = Some(id),
             Some(Focus::Verdict(v)) => {
-                for (key, on) in page.verdicts.iter_mut() {
+                for (key, on) in self.verdicts.iter_mut() {
                     *on = *key == v;
                 }
             }
-            None => {}
+            _ => {}
         }
-        window.focus(&page.focus, cx);
-        page.fill(cx);
-        if first.is_some() {
-            grid::select(&page.table, first, cx);
-            page.selection_changed(cx);
-        }
-        page
+        window.focus(&self.focus, cx);
+        self.fill(cx);
     }
 
+    fn closed(&mut self, _: &mut Context<Self>) {
+        self.acting.seen();
+        self.export_note = None;
+    }
+}
+
+impl FindingsPage {
     /// "Export": the loaded report's findings (or the page) as a file the user names. The report
     /// is read-only here; only the chosen file is written.
     fn export(&mut self, format: Format, window: &mut Window, cx: &mut Context<Self>) {
@@ -233,9 +241,7 @@ impl FindingsPage {
             include_trusted: false,
         };
         let name = vigil_core::export::suggested_name(&report, format);
-        let documents = std::env::var_os("USERPROFILE")
-            .map(|p| std::path::PathBuf::from(p).join("Documents"))
-            .unwrap_or_default();
+        let documents = vigil_sys::paths::documents().unwrap_or_default();
         let picked = cx.prompt_for_new_path(&documents, Some(&name));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(path))) = picked.await else { return };
@@ -343,14 +349,6 @@ impl FindingsPage {
         Some(row)
     }
 
-    fn item(&self, id: &str, cx: &gpui_kit::App) -> Option<Value> {
-        let report = self.ctx.report.read(cx);
-        report
-            .analysis
-            .as_ref()
-            .and_then(|a| a.a("items").iter().find(|i| i.s("id") == id).cloned())
-    }
-
     fn new_ids(&self, cx: &gpui_kit::App) -> Vec<String> {
         let report = self.ctx.report.read(cx);
         report
@@ -367,6 +365,15 @@ impl FindingsPage {
             return;
         };
         let ignored = report.ignored.clone();
+        if let Some(verdict) = self
+            .first
+            .as_ref()
+            .and_then(|id| analysis.a("items").iter().find(|i| i.s("id") == id))
+            .map(|i| i.s("verdict"))
+            && let Some(key) = VERDICT_ORDER.iter().find(|k| **k == verdict)
+        {
+            self.verdicts.insert(key, true);
+        }
         let tk = *tokens(cx);
         let changes = analysis.at("changes");
         let new_ids = changes.strs("new");
@@ -449,7 +456,14 @@ impl FindingsPage {
                 row
             })
             .collect();
+        self.table.update(cx, |table, _| {
+            table.delegate_mut().set_empty(t("findings.select"));
+        });
         grid::fill(&self.table, rows, cx);
+        if let Some(first) = self.first.take() {
+            grid::select(&self.table, Some(first), cx);
+            self.selection_changed(cx);
+        }
     }
 
     fn selection_changed(&mut self, cx: &mut Context<Self>) {
@@ -497,56 +511,23 @@ impl FindingsPage {
     fn toggle_ignored(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.current.clone() else { return };
         let value = !self.ctx.report.read(cx).is_ignored(&id);
-        let result = match &self.ctx.core {
-            Some(core) => vigil_core::api::ignored_set(core, &id, value),
-            None => {
-                let mut ids = self.ctx.report.read(cx).ignored.clone();
-                ids.retain(|x| *x != id);
-                if value {
-                    ids.push(id);
-                }
-                Ok(ids)
+        common::ignore(&self.ctx, vec![id], value, cx, |this, result, _| {
+            if let Err(error) = result {
+                this.acting.outcome = Some(crate::actions::Outcome::Failed(error));
             }
-        };
-        match result {
-            Ok(ids) => self.ctx.report.update(cx, |r, cx| {
-                r.ignored = ids;
-                cx.notify();
-            }),
-            Err(error) => {
-                self.acting.outcome = Some(crate::actions::Outcome::Failed(error));
-                cx.notify();
-            }
-        }
+        });
     }
 
     /// Ignores a group of findings at once (`value` false: stops ignoring them, the undo).
     fn ignore_group(&mut self, name: String, ids: Vec<String>, value: bool, cx: &mut Context<Self>) {
-        let result = match &self.ctx.core {
-            Some(core) => vigil_core::api::ignored_set_many(core, &ids, value),
-            None => {
-                let mut now = self.ctx.report.read(cx).ignored.clone();
-                now.retain(|x| !ids.contains(x));
-                if value {
-                    now.extend(ids.iter().cloned());
-                }
-                Ok(now)
+        let group = value.then(|| (name, ids.clone()));
+        common::ignore(&self.ctx, ids, value, cx, |this, result, cx| match result {
+            Ok(()) => {
+                this.ignored_group = group;
+                this.fill(cx);
             }
-        };
-        match result {
-            Ok(now) => {
-                self.ignored_group = value.then_some((name, ids));
-                self.ctx.report.update(cx, |r, cx| {
-                    r.ignored = now;
-                    cx.notify();
-                });
-                self.fill(cx);
-            }
-            Err(error) => {
-                self.acting.outcome = Some(crate::actions::Outcome::Failed(error));
-                cx.notify();
-            }
-        }
+            Err(error) => this.acting.outcome = Some(crate::actions::Outcome::Failed(error)),
+        });
     }
 
     /// The groups of findings flagged by the same rule, each with Show and Ignore all, and the

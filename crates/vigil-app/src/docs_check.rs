@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::shell::PAGES;
+use crate::nav;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
@@ -28,7 +28,7 @@ fn every_page_has_a_readme_row_in_navigation_order() {
         .find("| Page | What it shows |")
         .expect("the README's pages table");
     let mut last = table;
-    for (key, _) in PAGES.iter() {
+    for key in nav::pages().map(|page| page.key) {
         let title = title(key).unwrap_or_else(|| panic!("no title for page {key}"));
         let row = format!("| **{title}");
         let at = readme[table..]

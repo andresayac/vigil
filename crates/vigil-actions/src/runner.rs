@@ -279,7 +279,7 @@ pub(crate) fn ps_ok(script: &str, what: &str, timeout_secs: u64, values: &[(&str
         } else {
             line
         };
-        return Err(ActionError::new(format!("{what} failed: {detail}")));
+        return Err(ActionError::new(tr!("{0} failed: {1}", what, detail)));
     }
     Ok(result.out.trim().to_string())
 }

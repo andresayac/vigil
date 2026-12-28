@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 use std::sync::mpsc;
 use std::time::Duration;
+use vigil_i18n::tr;
 
 use serde::Serialize;
 use windows::Win32::System::Com::{
@@ -482,7 +483,7 @@ pub fn assemble(
                 start_ms: s.start_ms,
             });
     } else {
-        out.problem = "Microsoft Defender did not answer".to_string();
+        out.problem = tr!("Microsoft Defender did not answer");
     }
     let pref = preference.cloned().unwrap_or_default();
     let status_row = status.cloned().unwrap_or_default();
@@ -615,10 +616,10 @@ pub fn read() -> Protection {
             let _ = tx.send(read_all());
         });
     if started.is_err() {
-        return unavailable("could not start reading Microsoft Defender");
+        return unavailable(&tr!("could not start reading Microsoft Defender"));
     }
     rx.recv_timeout(TIMEOUT)
-        .unwrap_or_else(|_| unavailable("Microsoft Defender did not answer in time"))
+        .unwrap_or_else(|_| unavailable(&tr!("Microsoft Defender did not answer in time")))
 }
 
 fn unavailable(problem: &str) -> Protection {
@@ -734,7 +735,7 @@ fn read_wmi() -> Protection {
         now,
     );
     if status.is_none() {
-        out.problem = "Microsoft Defender reported no status".to_string();
+        out.problem = tr!("Microsoft Defender reported no status");
     }
     out
 }
@@ -743,7 +744,7 @@ fn read_wmi() -> Protection {
 pub(crate) fn connect(namespace: &str) -> Result<IWbemServices, SysError> {
     // SAFETY: creates the in-process WMI locator; released when dropped.
     let locator: IWbemLocator = unsafe { CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER) }
-        .map_err(|e| SysError::from_windows("WMI is not available", &e))?;
+        .map_err(|e| SysError::from_windows(&tr!("WMI is not available"), &e))?;
     // SAFETY: plain call on a valid interface; the BSTRs outlive it. Empty user and password
     // connect as the current user.
     let services = unsafe {
@@ -757,7 +758,7 @@ pub(crate) fn connect(namespace: &str) -> Result<IWbemServices, SysError> {
             None,
         )
     }
-    .map_err(|e| SysError::from_windows(&format!("could not open {namespace}"), &e))?;
+    .map_err(|e| SysError::from_windows(&tr!("could not open {0}", namespace), &e))?;
     // SAFETY: sets the proxy's security on a valid interface (RPC_C_AUTHN_WINNT = 10,
     // RPC_C_AUTHZ_NONE = 0); a failure leaves the defaults, which work for local reads.
     let _ = unsafe {
@@ -787,7 +788,7 @@ pub(crate) fn query(services: &IWbemServices, class: &str, props: &[&str], max: 
             None,
         )
     }
-    .map_err(|e| SysError::from_windows(&format!("could not read {class}"), &e))?;
+    .map_err(|e| SysError::from_windows(&tr!("could not read {0}", class), &e))?;
     let mut out = Vec::new();
     while out.len() < max {
         let mut objects: [Option<IWbemClassObject>; 1] = [None];
@@ -796,7 +797,7 @@ pub(crate) fn query(services: &IWbemServices, class: &str, props: &[&str], max: 
         let hr = unsafe { rows.Next(STEP_MS, &mut objects, &mut returned) };
         if hr.is_err() && returned == 0 {
             if out.is_empty() {
-                return Err(SysError::new(format!("could not read {class}"), hr.0));
+                return Err(SysError::new(tr!("could not read {0}", class), hr.0));
             }
             break;
         }

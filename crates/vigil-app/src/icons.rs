@@ -40,53 +40,6 @@ pub const UNDO: char = '\u{E7A7}';
 pub const PAUSE: char = '\u{E769}';
 pub const APP: char = '\u{ECAA}';
 
-/// The glyph of each page in the navigation pane, by page key.
-pub fn page(key: &str) -> char {
-    match key {
-        "overview" => '\u{E80F}',
-        "findings" => '\u{EA18}',
-        "alerts" => '\u{EA8F}',
-        "protection" => '\u{F760}',
-        "posture" => '\u{E9D5}',
-        "firewall" => '\u{E83D}',
-        "accounts" => '\u{E77B}',
-        "extensions" => '\u{EA86}',
-        "quarantine" => '\u{E7B8}',
-        "history" => '\u{E81C}',
-        "performance" => '\u{E9D9}',
-        "processes" => '\u{E7C4}',
-        "network" => '\u{E774}',
-        "services" => '\u{EA86}',
-        "optimize" => '\u{EC4A}',
-        "startup" => '\u{E7E8}',
-        "tasks" => '\u{E787}',
-        "programs" => '\u{E71D}',
-        "storage" => '\u{EDA2}',
-        "restore" => '\u{E777}',
-        "system" => '\u{E950}',
-        "updates" => '\u{E895}',
-        "power" => '\u{E83F}',
-        "reliability" => '\u{E95E}',
-        "assistant" => '\u{E8F2}',
-        _ => '\u{E8A5}',
-    }
-}
-
-/// The glyph of a section of the navigation pane.
-pub fn section(key: &str) -> char {
-    match key {
-        "home" => '\u{E80F}',
-        "assistant" => '\u{E8F2}',
-        "security" => '\u{EA18}',
-        "live" => '\u{E9D9}',
-        "cleanup" => '\u{EA99}',
-        "apps" => '\u{ECAA}',
-        "system" => '\u{E7F4}',
-        "activity" => '\u{E81C}',
-        _ => '\u{E8A5}',
-    }
-}
-
 /// One icon glyph, `size` pixels, in `color`.
 pub fn icon(glyph: char, size: f32, color: Hsla) -> Div {
     div()

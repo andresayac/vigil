@@ -181,8 +181,9 @@ impl Cleaner<'_> {
         let now = Instant::now();
         if now >= self.next_report {
             self.next_report = now + Duration::from_millis(250);
-            (self.progress)(&format!(
-                "Cleaning {label} · {} freed",
+            (self.progress)(&tr!(
+                "Cleaning {0} · {1} freed",
+                label,
                 format_size(self.result.freed as f64)
             ));
         }
@@ -237,7 +238,7 @@ impl Cleaner<'_> {
                         self.result.skipped += 1;
                     }
                     Deleted::Gone => {}
-                    Deleted::Error(code) => self.error(format!("{}: error {code}", path.display())),
+                    Deleted::Error(code) => self.error(tr!("{0}: error {1}", path.display(), code)),
                 }
                 self.report(&target.label);
                 true
@@ -334,7 +335,7 @@ pub(super) fn clean_with(
         if cleaner.cancelled || cancel.cancelled() {
             break;
         }
-        progress(&format!("Cleaning {}", target.label));
+        progress(&tr!("Cleaning {0}", target.label));
         let freed = match target.kind {
             TargetKind::RecycleBin => cleaner.recycle_bin(),
             TargetKind::DeliveryOptimization => cleaner.delivery_optimization(target, now),

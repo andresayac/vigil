@@ -14,16 +14,17 @@ use gpui_kit::{
 use serde_json::Value;
 use vigil_core::assistant::Turn;
 
-use crate::app::Ctx;
+use crate::app::{Ctx, Focus};
 use crate::data;
 use crate::i18n::{t, tf};
 use crate::icons;
+use crate::pages::Page;
 use crate::theme::{FONT_MONO, RADIUS_CARD, Tokens, tokens};
 use crate::ui;
 use crate::ui::kit::{self, J as _};
 
 /// Sections with a suggested question, in the order of the navigation pane.
-const STARTERS: [&str; 6] = ["security", "live", "cleanup", "apps", "system", "activity"];
+const STARTERS: [&str; 6] = ["security", "live", "maintenance", "apps", "system", "history"];
 
 /// Lines of progress kept while the agent works.
 const READ_LINES: usize = 8;
@@ -52,13 +53,9 @@ pub struct AssistantPage {
     _subscriptions: Vec<Subscription>,
 }
 
-impl AssistantPage {
-    pub fn new(ctx: Ctx, from: &'static str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+impl Page for AssistantPage {
+    fn build(ctx: Ctx, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(t("assistant.placeholder")));
-        if !from.is_empty() {
-            let text = about(from);
-            input.update(cx, |s, cx| s.set_value(text, window, cx));
-        }
         let subscriptions = vec![
             cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { .. } = event {
@@ -73,21 +70,23 @@ impl AssistantPage {
             running: false,
             reading: Vec::new(),
             message: None,
-            from,
+            from: "",
             _subscriptions: subscriptions,
         }
     }
 
-    /// Opened again from a page (Ask): the question about that page waits in the text box.
-    pub fn prefill(&mut self, from: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opened from a page (Ask): the question about that page waits in the text box.
+    fn opened(&mut self, focus: Option<Focus>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Focus::About(from)) = focus else { return };
         self.from = from;
         if !self.running {
             let text = about(from);
             self.input.update(cx, |s, cx| s.set_value(text, window, cx));
         }
-        cx.notify();
     }
+}
 
+impl AssistantPage {
     /// Asks a suggested question at once.
     fn ask(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         if self.running {
@@ -210,7 +209,7 @@ impl AssistantPage {
                             .text_size(px(12.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(tk.ink2)
-                            .child(icons::icon(icons::section(section), 12.0, tk.ink2))
+                            .child(icons::icon(section_glyph(section), 12.0, tk.ink2))
                             .child(label),
                     )
                     .child(div().text_size(px(13.)).whitespace_normal().child(question))
@@ -298,13 +297,20 @@ impl AssistantPage {
                     .justify_center()
                     .rounded(px(8.))
                     .bg(tk.brand_soft)
-                    .child(icons::icon(icons::section("assistant"), 14.0, tk.brand)),
+                    .child(icons::icon(crate::nav::glyph(crate::nav::ASSISTANT), 14.0, tk.brand)),
             )
             .child(body)
     }
 }
 
 /// The question about a page that Ask puts in the text box.
+fn section_glyph(id: &str) -> char {
+    crate::nav::SECTIONS
+        .iter()
+        .find(|s| s.id == id)
+        .map_or(icons::INFO, |s| s.glyph)
+}
+
 fn about(page: &str) -> String {
     tf("assistant.aboutPage", &[("page", &t(&format!("page.{page}")))])
 }

@@ -16,10 +16,11 @@ use gpui_kit::{
 use serde_json::{Value, json};
 use vigil_core::state::AppState;
 
-use crate::app::Ctx;
+use crate::app::{Ctx, Focus};
 use crate::data::{self, Src};
 use crate::i18n::{t, t_or, tf};
 use crate::icons;
+use crate::pages::Page;
 use crate::pages::common::{self, Acting, Acts};
 use crate::theme::{Tokens, tokens};
 use crate::ui::grid::{self, Grid, GridCell, GridCol, GridRow};
@@ -185,8 +186,8 @@ impl Acts for ExtensionsPage {
     }
 }
 
-impl ExtensionsPage {
-    pub fn new(ctx: Ctx, window: &mut Window, cx: &mut Context<Self>) -> Self {
+impl Page for ExtensionsPage {
+    fn build(ctx: Ctx, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let cols = vec![
             GridCol::new("name", t("ext.colName"), 260.),
             GridCol::new("browser", t("ext.colBrowser"), 90.),
@@ -226,7 +227,7 @@ impl ExtensionsPage {
             cx.observe(&table, |_, _, cx| cx.notify()),
             cx.observe(&policies, |_, _, cx| cx.notify()),
         ];
-        let mut page = Self {
+        Self {
             ctx,
             data: None,
             icons: HashMap::new(),
@@ -242,12 +243,21 @@ impl ExtensionsPage {
             acting: Acting::default(),
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
-        };
-        window.focus(&page.focus, cx);
-        page.load(cx);
-        page
+        }
     }
 
+    fn opened(&mut self, focus: Option<Focus>, window: &mut Window, cx: &mut Context<Self>) {
+        grid::search_for(focus, &self.search, &self.table, window, cx);
+        window.focus(&self.focus, cx);
+        self.load(cx);
+    }
+
+    fn closed(&mut self, _: &mut Context<Self>) {
+        self.acting.seen();
+    }
+}
+
+impl ExtensionsPage {
     fn load(&mut self, cx: &mut Context<Self>) {
         self.loading = true;
         let core = self.ctx.core.clone();

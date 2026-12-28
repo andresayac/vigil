@@ -116,15 +116,15 @@ pub(crate) fn parse_json_text(text: &str) -> Result<Value, AiError> {
         }
     }
     let (Some(start), Some(end)) = (text.find('{'), text.rfind('}')) else {
-        return Err(failed("the AI did not return a JSON object"));
+        return Err(failed(tr!("the AI did not return a JSON object")));
     };
     if end <= start {
-        return Err(failed("the AI did not return a JSON object"));
+        return Err(failed(tr!("the AI did not return a JSON object")));
     }
     match serde_json::from_str::<Value>(&text[start..=end]) {
         Ok(value @ Value::Object(_)) => Ok(value),
-        Ok(_) => Err(failed("the AI did not return a JSON object")),
-        Err(error) => Err(failed(format!("the AI returned invalid JSON: {error}"))),
+        Ok(_) => Err(failed(tr!("the AI did not return a JSON object"))),
+        Err(error) => Err(failed(tr!("the AI returned invalid JSON: {0}", error))),
     }
 }
 
@@ -911,7 +911,7 @@ impl Provider {
         if answer.is_object() {
             Ok(answer)
         } else {
-            Err(failed("the AI did not return a JSON object"))
+            Err(failed(tr!("the AI did not return a JSON object")))
         }
     }
 }

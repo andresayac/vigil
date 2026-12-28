@@ -50,12 +50,6 @@ pub enum Request {
         #[serde(default)]
         admin: bool,
     },
-    #[serde(rename_all = "camelCase")]
-    Role {
-        op: String,
-        item_id: String,
-        role: usize,
-    },
     Journal {
         op: String,
         id: String,
@@ -312,7 +306,6 @@ pub fn build(request: &Request, ctx: &Context<'_>) -> Result<Plan, String> {
             }
             Ok(classify(spec, Some(item_id.clone())))
         }
-        Request::Role { op, item_id, role } => role_plan(op, item_id, *role, ctx),
         Request::Process {
             op,
             pid,
@@ -656,45 +649,6 @@ fn service_plan(op: &str, name: &str, start_type: Option<&str>, ctx: &Context<'_
         _ => return Err(tr!("Unknown request: {0}", op)),
     };
     Ok(Plan::Run { spec, item: None })
-}
-
-fn role_plan(op: &str, item_id: &str, index: usize, ctx: &Context<'_>) -> Result<Plan, String> {
-    let item = find_item(ctx.analysis, item_id).ok_or(tr!("The finding is no longer in the report."))?;
-    let role = item
-        .get("roles")
-        .and_then(Value::as_array)
-        .and_then(|roles| roles.get(index))
-        .ok_or(tr!("That entry is no longer in the report."))?;
-    let kind = role.get("kind").and_then(Value::as_str).unwrap_or("");
-    let spec =
-        match (op, kind) {
-            ("startup.disable", "startup") => planner::startup_specs(role).into_iter().find(|s| s.op == op),
-            ("task.disable", "task") => planner::task_specs(role).into_iter().find(|s| s.op == op),
-            ("service.manual", "service") => {
-                let name = role
-                    .get("detail")
-                    .and_then(|d| d.get("name"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                (!name.is_empty()).then(|| {
-                    spec(
-                    "service.manual",
-                    tr!("Start {0} only when needed", name),
-                    format!("service {name}"),
-                    tr!("Changes the start type from automatic to manual: Windows starts the service when a program \
-                     asks for it instead of at every boot."),
-                )
-                .params(json!({"name": name}))
-                .group("disable")
-                })
-            }
-            _ => None,
-        };
-    let spec = spec.ok_or(tr!("This entry cannot be changed from here."))?;
-    Ok(Plan::Run {
-        spec,
-        item: Some(item_id.to_string()),
-    })
 }
 
 fn process_plan(

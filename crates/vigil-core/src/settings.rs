@@ -225,7 +225,7 @@ impl Ignored {
             self.entries.remove(&key);
         }
         let text = serde_json::to_string_pretty(&Value::Object(self.entries.clone())).map_err(|e| e.to_string())?;
-        std::fs::write(&self.path, text).map_err(|e| format!("Could not save {} ({e}).", self.path.display()))
+        std::fs::write(&self.path, text).map_err(|e| tr!("Could not save {0} ({1}).", self.path.display(), e))
     }
 }
 

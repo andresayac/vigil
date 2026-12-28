@@ -12,6 +12,7 @@
 
 use std::sync::mpsc;
 use std::time::Duration;
+use vigil_i18n::tr;
 
 use serde::Serialize;
 use windows::Win32::Foundation::FILETIME;
@@ -123,11 +124,11 @@ pub fn list(all_users: bool) -> Result<BitsJobs, SysError> {
             }
             let _ = tx.send(result);
         })
-        .map_err(|e| SysError::new(format!("could not start reading BITS jobs: {e}"), 0))?;
+        .map_err(|e| SysError::new(tr!("could not start reading BITS jobs: {0}", e), 0))?;
     match rx.recv_timeout(TIMEOUT) {
         Ok(result) => result,
-        Err(mpsc::RecvTimeoutError::Timeout) => Err(SysError::new("BITS did not answer in time", 0)),
-        Err(mpsc::RecvTimeoutError::Disconnected) => Err(SysError::new("reading BITS jobs failed", 0)),
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(SysError::new(tr!("BITS did not answer in time"), 0)),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(SysError::new(tr!("reading BITS jobs failed"), 0)),
     }
 }
 
@@ -135,13 +136,13 @@ fn read_all(all_users: bool) -> Result<BitsJobs, SysError> {
     // SAFETY: creates the BITS manager (an out-of-process COM server); released when dropped.
     let manager: IBackgroundCopyManager =
         unsafe { CoCreateInstance(&BackgroundCopyManager, None, CLSCTX_LOCAL_SERVER) }
-            .map_err(|e| SysError::from_windows("BITS is not available", &e))?;
+            .map_err(|e| SysError::from_windows(&tr!("BITS is not available"), &e))?;
     // SAFETY: plain call on a valid interface; every account's jobs needs administrator rights.
     let (jobs, everyone) = match all_users.then(|| unsafe { manager.EnumJobs(BG_JOB_ENUM_ALL_USERS) }) {
         Some(Ok(jobs)) => (jobs, true),
         // SAFETY: as above, this account's jobs only.
         _ => (
-            unsafe { manager.EnumJobs(0) }.map_err(|e| SysError::from_windows("could not list BITS jobs", &e))?,
+            unsafe { manager.EnumJobs(0) }.map_err(|e| SysError::from_windows(&tr!("could not list BITS jobs"), &e))?,
             false,
         ),
     };

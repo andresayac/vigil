@@ -25,7 +25,7 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::DropdownMenu;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, InteractiveElement, Interactivity, IntoElement,
+    AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, Hsla, InteractiveElement, Interactivity, IntoElement,
     ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Toggled,
     Window, div, px,
 };
@@ -62,6 +62,8 @@ pub struct FButton {
     selected: bool,
     role: Option<Role>,
     tip: Option<SharedString>,
+    /// Fill, ink and fill under the pointer of a button on a card with its own colour.
+    colors: Option<(Hsla, Hsla, Hsla)>,
     on_click: Option<Handler>,
     style: StyleRefinement,
     /// Drawn after the label (a selection pill, a badge).
@@ -81,6 +83,7 @@ impl FButton {
             selected: false,
             role: None,
             tip: None,
+            colors: None,
             on_click: None,
             style: StyleRefinement::default(),
             children: Vec::new(),
@@ -124,6 +127,13 @@ impl FButton {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// The button's own colours, for a card that has its own too: its fill, its text and icon, and
+    /// its fill under the pointer.
+    pub fn colors(mut self, fill: Hsla, ink: Hsla, hover: Hsla) -> Self {
+        self.colors = Some((fill, ink, hover));
         self
     }
 
@@ -216,6 +226,10 @@ impl RenderOnce for FButton {
             Kind::Accent => (tk.accent, tk.on_accent, None, tk.accent_hover, tk.accent_pressed),
             Kind::Subtle | Kind::Command => (tk.surface.opacity(0.), ink, None, tk.hover, tk.pressed),
         };
+        let (fill, fg, stroke, hover, pressed) = match self.colors {
+            Some((fill, ink, over)) if !disabled => (fill, ink, None, over, fill),
+            _ => (fill, fg, stroke, hover, pressed),
+        };
         let label = self.label.clone();
         let mut base = self
             .base
@@ -247,7 +261,11 @@ impl RenderOnce for FButton {
         if let Some(handler) = self.on_click {
             base = base.on_click(move |event, window, cx| handler(event, window, cx));
         }
-        let glyph_color = if self.kind == Kind::Accent { fg } else { ink };
+        let glyph_color = if self.kind == Kind::Accent || self.colors.is_some() {
+            fg
+        } else {
+            ink
+        };
         base.when_some(self.glyph, |this, glyph| {
             this.child(icons::icon(glyph, 16.0, glyph_color))
         })
@@ -387,6 +405,7 @@ pub fn radio(
         .disabled(disabled)
         .flex()
         .items_center()
+        .justify_start()
         .gap_2()
         .min_h(px(28.))
         .on_click(move |_, window, cx| on_pick(window, cx))

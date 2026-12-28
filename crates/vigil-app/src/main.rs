@@ -35,6 +35,7 @@ mod groups;
 mod i18n;
 mod icons;
 mod live;
+mod nav;
 mod pages;
 mod palette;
 mod platform;
@@ -131,10 +132,12 @@ fn main() {
     }
 
     let page = arg(&args, "--page")
-        .and_then(|p| shell::PAGES.iter().map(|(key, _)| *key).find(|key| *key == p))
-        .unwrap_or("overview");
-    let focus_pid = arg(&args, "--pid").and_then(|pid| pid.parse::<u32>().ok());
-    let focus_item = arg(&args, "--item").map(|s| s.to_string());
+        .and_then(|p| nav::page(&p))
+        .unwrap_or_else(nav::home);
+    let focus = arg(&args, "--pid")
+        .and_then(|pid| pid.parse::<u32>().ok())
+        .map(app::Focus::Process)
+        .or_else(|| arg(&args, "--item").map(|id| app::Focus::Item(id.to_string())));
     let dialog = arg(&args, "--dialog").map(|s| s.to_string());
 
     // "Restart as administrator" names the copy it replaces: wait until that one is gone, so its
@@ -157,7 +160,7 @@ fn main() {
             Err(error) => {
                 vigil_core::confirm::tell(
                     windows::Win32::Foundation::HWND(std::ptr::null_mut()),
-                    "Vigil could not prepare its data folder",
+                    &vigil_i18n::tr!("Vigil could not prepare its data folder"),
                     &error,
                 );
                 std::process::exit(1);
@@ -237,8 +240,7 @@ fn main() {
         };
         let start = shell::Options {
             page,
-            focus_pid,
-            focus_item,
+            focus,
             dialog,
             demo,
             choice,

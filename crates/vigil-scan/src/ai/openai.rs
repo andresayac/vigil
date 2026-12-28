@@ -3,6 +3,7 @@
 //! servers that do not support it get `json_object`, and then plain text with the schema in the prompt.
 
 use std::time::Duration;
+use vigil_i18n::tr;
 
 use serde_json::{Value, json};
 
@@ -93,7 +94,7 @@ pub(super) fn complete(
                 attempt += 1;
                 continue;
             }
-            Err(_) => return Err(failed(format!("could not connect to {what} ({base})"))),
+            Err(_) => return Err(failed(tr!("could not connect to {0} ({1})", what, base))),
         };
         let status = response.status().as_u16();
         let answer = net::read_capped(&mut response, what)?;
@@ -125,7 +126,7 @@ pub(super) fn complete(
 
 fn read_answer(provider: &Provider, body: &str) -> Result<Value, AiError> {
     let parsed: Value =
-        serde_json::from_str(body).map_err(|e| failed(format!("{} returned invalid JSON: {e}", provider.name)))?;
+        serde_json::from_str(body).map_err(|e| failed(tr!("{0} returned invalid JSON: {1}", provider.name, e)))?;
     let usage = parsed.at("usage");
     provider.record_usage(
         int_of(usage.at("prompt_tokens")),
@@ -135,23 +136,23 @@ fn read_answer(provider: &Provider, body: &str) -> Result<Value, AiError> {
     let choice = list(parsed.at("choices")).first().cloned().unwrap_or(Value::Null);
     let message = choice.at("message");
     if let Some(refusal) = message.at("refusal").as_str().filter(|r| !r.trim().is_empty()) {
-        return Err(AiError::Refusal(format!(
-            "the model refused the analysis: {}",
+        return Err(AiError::Refusal(tr!(
+            "the model refused the analysis: {0}",
             crate::privacy::clip(refusal, 200)
         )));
     }
     match choice.at("finish_reason").as_str() {
-        Some("length") => return Err(AiError::Truncated("the response was cut off by the token limit".into())),
+        Some("length") => return Err(AiError::Truncated(tr!("the response was cut off by the token limit"))),
         Some("content_filter") => {
-            return Err(AiError::Refusal(
-                "the model refused the analysis because of its content filter".into(),
-            ));
+            return Err(AiError::Refusal(tr!(
+                "the model refused the analysis because of its content filter"
+            )));
         }
         _ => {}
     }
     let content = text(message.at("content"));
     if content.trim().is_empty() {
-        return Err(failed(format!("{} returned no text", provider.name)));
+        return Err(failed(tr!("{0} returned no text", provider.name)));
     }
     parse_json_text(&content)
 }
@@ -163,13 +164,13 @@ pub(super) fn models(base: &str, key: Option<&str>) -> Result<Vec<String>, Strin
     if let Some(key) = key.filter(|k| !k.is_empty()) {
         request = request.header("authorization", format!("Bearer {key}"));
     }
-    let mut response = request.call().map_err(|_| format!("could not connect to {base}"))?;
+    let mut response = request.call().map_err(|_| tr!("could not connect to {0}", base))?;
     let status = response.status().as_u16();
     let body = net::read_capped(&mut response, base).map_err(|e| e.to_string())?;
     if !(200..300).contains(&status) {
         return Err(net::status_error(base, status, "", &body).to_string());
     }
-    let parsed: Value = serde_json::from_str(&body).map_err(|e| format!("invalid answer from {base}: {e}"))?;
+    let parsed: Value = serde_json::from_str(&body).map_err(|e| tr!("invalid answer from {0}: {1}", base, e))?;
     let mut names: Vec<String> = list(parsed.at("data"))
         .iter()
         .filter_map(|m| m.at("id").as_str().map(str::to_string))

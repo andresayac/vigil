@@ -22,6 +22,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
+use vigil_i18n::tr;
 
 use windows::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows::Wdk::Storage::FileSystem::{
@@ -133,7 +134,7 @@ fn info(handle: HANDLE) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
 fn refuse_link(shown: &Path) -> io::Error {
     io::Error::new(
         io::ErrorKind::PermissionDenied,
-        format!("{} is a link; Vigil does not go through links here.", shown.display()),
+        tr!("{0} is a link; Vigil does not go through links here.", shown.display()),
     )
 }
 
@@ -200,7 +201,7 @@ impl Dir {
             if !(at == root || at.starts_with(&format!("{root}\\"))) {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
-                    format!("{} is not inside {}", base.display(), inside.display()),
+                    tr!("{0} is not inside {1}", base.display(), inside.display()),
                 ));
             }
         }

@@ -17,6 +17,7 @@
 use std::collections::BTreeMap;
 use std::sync::mpsc;
 use std::time::Duration;
+use vigil_i18n::tr;
 
 use serde::Serialize;
 use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY};
@@ -399,7 +400,7 @@ fn agent_history(max: usize) -> Result<Vec<UpdateEntry>, String> {
         })
         .map_err(|e| e.to_string())?;
     rx.recv_timeout(AGENT_TIMEOUT)
-        .map_err(|_| "Windows Update did not answer in time".to_string())?
+        .map_err(|_| tr!("Windows Update did not answer in time"))?
 }
 
 fn agent_history_now(max: usize) -> Result<Vec<UpdateEntry>, String> {

@@ -27,11 +27,12 @@ use vigil_core::state::AppState;
 use vigil_sys::metrics::GpuUse;
 use vigil_sys::process::{ProcessRow, ProcessStatus};
 
+use crate::app::{Ctx, Focus};
 use crate::format::{age, now_ms, num, pct, size};
 use crate::groups::{self, SECTIONS, Section};
 use crate::i18n::{t, tf, tn};
 use crate::icons;
-use crate::live::Live;
+use crate::pages::Page;
 use crate::pages::common::{self, Acting, Acts};
 use crate::theme::{FONT_DISPLAY, FONT_MONO, RADIUS, RADIUS_CARD, Tokens, tokens};
 use crate::ui::{self, grid};
@@ -896,7 +897,7 @@ impl TableDelegate for ProcTable {
             .upgrade()
             .map(|p| {
                 let p = p.read(cx);
-                (p.elevated, p.acting.busy)
+                (p.ctx.elevated, p.acting.busy)
             })
             .unwrap_or((false, true));
         let mut menu = menu;
@@ -944,13 +945,11 @@ const PRIORITIES: [(&str, &str); 5] = [
 
 /// The Processes page.
 pub struct ProcessesPage {
-    live: Entity<Live>,
-    /// The app, for the dialogs this page opens (Run new task, Processor affinity).
-    pub ctx: Option<crate::app::Ctx>,
+    ctx: Ctx,
+    /// The page shows: only then is each sample worth sorting.
+    open: bool,
     table: Entity<TableState<ProcTable>>,
     search: Entity<InputState>,
-    core: Option<Arc<AppState>>,
-    elevated: bool,
     acting: Acting,
     seen: u64,
     /// A process chosen elsewhere (`--pid`, "Show in Processes"): selected once the list has it.
@@ -970,26 +969,18 @@ impl Acts for ProcessesPage {
         &mut self.acting
     }
     fn core(&self) -> Option<Arc<AppState>> {
-        self.core.clone()
+        self.ctx.core.clone()
     }
     fn after(&mut self, _: &mut Window, _: &mut Context<Self>) {
         // The next sample (within a second) shows the change.
     }
 }
 
-impl ProcessesPage {
-    pub fn new(
-        live: Entity<Live>,
-        core: Option<Arc<AppState>>,
-        focus_pid: Option<u32>,
-        elevated: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let marks = core.as_ref().map(|c| finding_marks(c)).unwrap_or_default();
+impl Page for ProcessesPage {
+    fn build(ctx: Ctx, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let page = cx.entity().downgrade();
         let table = cx.new(|cx| {
-            let mut delegate = ProcTable::new(marks);
+            let mut delegate = ProcTable::new(HashMap::new());
             delegate.page = Some(page);
             TableState::new(delegate, window, cx)
                 .row_selectable(false)
@@ -998,7 +989,8 @@ impl ProcessesPage {
         });
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("proc.search")));
         let subscriptions = vec![
-            cx.observe(&live, |this, _, cx| this.on_sample(cx)),
+            cx.observe(&ctx.live, |this, _, cx| this.on_sample(cx)),
+            cx.observe(&ctx.report, |this, _, cx| this.mark_findings(cx)),
             cx.observe(&table, |this, _, cx| {
                 this.selection_changed(cx);
                 cx.notify();
@@ -1017,32 +1009,55 @@ impl ProcessesPage {
                 }
             }),
         ];
-        let mut page = Self {
-            ctx: None,
-            live,
+        Self {
+            ctx,
+            open: false,
             table,
             search,
-            core,
-            elevated,
             acting: Acting::default(),
             seen: 0,
-            pending_pid: focus_pid,
+            pending_pid: None,
             tab: Tab::Details,
             details: None,
             details_loading: false,
             icons_asked: HashSet::new(),
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
-        };
+        }
+    }
+
+    fn opened(&mut self, focus: Option<Focus>, window: &mut Window, cx: &mut Context<Self>) {
+        self.open = true;
+        if let Some(Focus::Process(pid)) = focus {
+            self.pending_pid = Some(pid);
+            // Looked for in the sample at hand too, when there is one.
+            self.seen = 0;
+        }
         // Keyboard first: Delete ends the selected task, the arrows move the selection.
-        window.focus(&page.focus, cx);
-        page.on_sample(cx);
-        page
+        window.focus(&self.focus, cx);
+        self.mark_findings(cx);
+        self.on_sample(cx);
+    }
+
+    fn closed(&mut self, _: &mut Context<Self>) {
+        self.open = false;
+        self.acting.seen();
+    }
+}
+
+impl ProcessesPage {
+    /// Marks in the list the programs the loaded report has findings about.
+    fn mark_findings(&mut self, cx: &mut Context<Self>) {
+        let marks = finding_marks(self.ctx.report.read(cx).analysis.as_deref());
+        self.table.update(cx, |table, cx| {
+            table.delegate_mut().marks = marks;
+            cx.notify();
+        });
     }
 
     fn on_sample(&mut self, cx: &mut Context<Self>) {
-        let live = self.live.read(cx);
-        if live.generation == self.seen {
+        let live = self.ctx.live.read(cx);
+        if !self.open || live.generation == self.seen {
             return;
         }
         self.seen = live.generation;
@@ -1123,7 +1138,7 @@ impl ProcessesPage {
         for path in &paths {
             self.icons_asked.insert(path.to_lowercase());
         }
-        let demo = self.core.is_none();
+        let demo = self.ctx.demo();
         common::read(
             cx,
             move || {
@@ -1174,7 +1189,7 @@ impl ProcessesPage {
             return;
         }
         self.details_loading = true;
-        let demo = self.core.is_none();
+        let demo = self.ctx.demo();
         let pid = row.pid;
         common::read(
             cx,
@@ -1245,19 +1260,15 @@ impl ProcessesPage {
     /// Sends a process request through the action service (checked, confirmed natively, journaled).
     pub(crate) fn act(&mut self, op: &str, priority: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
         if op == "run_task" {
-            if let Some(ctx) = self.ctx.clone() {
-                crate::dialogs::run_task(ctx, window, cx);
-            }
+            crate::dialogs::run_task(self.ctx.clone(), window, cx);
             return;
         }
         let Some((row, members, _)) = self.picked(cx) else {
             return;
         };
         if op == "affinity" {
-            if let Some(ctx) = self.ctx.clone() {
-                let name = format!("{} (PID {})", row.name, row.pid);
-                crate::dialogs::affinity(ctx, row.pid, row.created_ms, name, window, cx);
-            }
+            let name = format!("{} (PID {})", row.name, row.pid);
+            crate::dialogs::affinity(self.ctx.clone(), row.pid, row.created_ms, name, window, cx);
             return;
         }
         let group = members.len() > 1 && matches!(op, "terminate" | "terminate_tree");
@@ -1362,7 +1373,7 @@ impl ProcessesPage {
         let has_row = picked.is_some();
         let can_end = picked.as_ref().is_some_and(|r| r.pid > 4) && !busy;
         let view = self.table.read(cx).delegate().view;
-        let elevated = self.elevated;
+        let elevated = self.ctx.elevated;
         let menu = |id: &'static str, glyph: char, label: String, which: &'static str, enabled: bool| {
             let page = cx.entity().downgrade();
             let row = picked.clone();
@@ -1681,11 +1692,8 @@ fn faint(text: String, tk: &Tokens) -> AnyElement {
 }
 
 /// Findings of the last scan to mark in the list: lower-case exe path -> verdict.
-fn finding_marks(core: &AppState) -> HashMap<String, String> {
-    let inner = core.lock();
-    let items = inner
-        .analysis_json
-        .as_ref()
+fn finding_marks(analysis: Option<&serde_json::Value>) -> HashMap<String, String> {
+    let items = analysis
         .and_then(|a| a.get("items"))
         .and_then(serde_json::Value::as_array);
     items
@@ -1705,7 +1713,7 @@ impl Render for ProcessesPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = *tokens(cx);
         let picked = self.picked(cx);
-        let live = self.live.read(cx);
+        let live = self.ctx.live.read(cx);
         let count = live.processes.len();
         let suspended_count = live
             .processes

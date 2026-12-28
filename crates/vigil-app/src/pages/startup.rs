@@ -20,8 +20,10 @@ use vigil_core::requests::Request;
 use vigil_core::state::AppState;
 use vigil_sys::startup::StartupEntry;
 
+use crate::app::{Ctx, Focus};
 use crate::i18n::{t, tf, tn};
 use crate::icons;
+use crate::pages::Page;
 use crate::pages::common::{self, Acting, Acts};
 use crate::theme::{Tokens, tokens};
 use crate::ui;
@@ -167,8 +169,7 @@ pub struct StartupPage {
     search: Entity<InputState>,
     loading: bool,
     error: Option<String>,
-    core: Option<Arc<AppState>>,
-    elevated: bool,
+    ctx: Ctx,
     acting: Acting,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -179,22 +180,21 @@ impl Acts for StartupPage {
         &mut self.acting
     }
     fn core(&self) -> Option<Arc<AppState>> {
-        self.core.clone()
+        self.ctx.core.clone()
     }
     fn after(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.load(cx);
     }
 }
 
-impl StartupPage {
-    pub fn new(core: Option<Arc<AppState>>, elevated: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+impl Page for StartupPage {
+    fn build(ctx: Ctx, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let table = cx.new(|cx| {
-            TableState::new(Grid::new(t("startup.empty"), columns(elevated)), window, cx)
+            TableState::new(Grid::new(t("startup.empty"), columns(ctx.elevated)), window, cx)
                 .row_selectable(false)
                 .col_movable(false)
         });
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("startup.search")));
-        grid::seed(&search, &table, window, cx);
         let subscriptions = vec![
             cx.observe(&table, |_, _, cx| cx.notify()),
             cx.subscribe(&search, |this, input, event: &InputEvent, cx| {
@@ -208,7 +208,7 @@ impl StartupPage {
                 }
             }),
         ];
-        let mut page = Self {
+        Self {
             rows: Vec::new(),
             signatures: HashMap::new(),
             checking: false,
@@ -218,19 +218,27 @@ impl StartupPage {
             search,
             loading: false,
             error: None,
-            core,
-            elevated,
+            ctx,
             acting: Acting::default(),
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
-        };
-        window.focus(&page.focus, cx);
-        page.load(cx);
-        page
+        }
     }
 
+    fn opened(&mut self, focus: Option<Focus>, window: &mut Window, cx: &mut Context<Self>) {
+        grid::search_for(focus, &self.search, &self.table, window, cx);
+        window.focus(&self.focus, cx);
+        self.load(cx);
+    }
+
+    fn closed(&mut self, _: &mut Context<Self>) {
+        self.acting.seen();
+    }
+}
+
+impl StartupPage {
     fn load(&mut self, cx: &mut Context<Self>) {
-        if self.core.is_none() {
+        if self.ctx.core.is_none() {
             let (rows, signatures) = crate::demo_pages::startup();
             self.rows = rows;
             crate::search::remember_startup(&self.rows);
@@ -253,7 +261,7 @@ impl StartupPage {
 
     /// The measured startup impact and start durations (administrator rights; nothing is changed).
     fn read_impact(&mut self, cx: &mut Context<Self>) {
-        let core = self.core.clone();
+        let core = self.ctx.core.clone();
         common::read(
             cx,
             move || crate::data::fetch(core.as_ref(), crate::data::Src::StartupImpact).unwrap_or(Value::Null),
@@ -325,7 +333,7 @@ impl StartupPage {
 
     /// Whether the impact column has something to show.
     fn impact_readable(&self) -> bool {
-        self.elevated || self.impact.get("measured").and_then(Value::as_bool).unwrap_or(false)
+        self.ctx.elevated || self.impact.get("measured").and_then(Value::as_bool).unwrap_or(false)
     }
 
     fn fill(&mut self, cx: &mut Context<Self>) {
@@ -398,14 +406,14 @@ impl StartupPage {
     fn details(&self, e: &StartupEntry, tk: &Tokens) -> gpui_kit::Div {
         let (state, _) = status(e);
         let note = if e.kind == "policy" {
-            if self.elevated {
+            if self.ctx.elevated {
                 t("startup.policyNote")
             } else {
                 t("startup.policyAdminNote")
             }
         } else if !e.can_toggle {
             t("startup.onceNote")
-        } else if e.scope == "machine" && !self.elevated {
+        } else if e.scope == "machine" && !self.ctx.elevated {
             t("startup.adminNote")
         } else if !e.exists {
             t("startup.missingNote")
@@ -553,12 +561,12 @@ impl Render for StartupPage {
         let busy = self.acting.busy;
         let switchable = current
             .as_ref()
-            .is_some_and(|e| e.can_toggle && (e.scope == "user" || self.elevated))
+            .is_some_and(|e| e.can_toggle && (e.scope == "user" || self.ctx.elevated))
             && !busy;
         let can_enable = switchable && current.as_ref().is_some_and(|e| !e.enabled);
         let can_disable = switchable && current.as_ref().is_some_and(|e| e.enabled);
         let policy = current.as_ref().is_some_and(|e| e.kind == "policy");
-        let can_delete = policy && self.elevated && !busy;
+        let can_delete = policy && self.ctx.elevated && !busy;
         let target = current
             .as_ref()
             .map(|e| {
