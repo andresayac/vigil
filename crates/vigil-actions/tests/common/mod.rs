@@ -220,19 +220,6 @@ pub fn powershell(script: &str, values: &[(&str, &str)]) -> std::process::Output
     command.output().expect("powershell")
 }
 
-/// Creates a directory junction `link` -> `target`.
-pub fn junction(link: &Path, target: &Path) {
-    let out = powershell(
-        "New-Item -ItemType Junction -Path $env:PC_LINK -Target $env:PC_TARGET | Out-Null",
-        &[("link", &link.to_string_lossy()), ("target", &target.to_string_lossy())],
-    );
-    assert!(
-        out.status.success(),
-        "junction: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
-
 /// The SID of the account running the tests (read at run time, never stored).
 pub fn current_user_sid() -> String {
     let whoami = PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()))

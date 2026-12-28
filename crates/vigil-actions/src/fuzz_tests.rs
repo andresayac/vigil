@@ -2,7 +2,7 @@
 //! from service keys, the journal and quarantine records (files in a folder the standard copy's
 //! user can write). Random and mutated input must never panic or stall.
 
-use crate::fuzz::{Rng, check, check_text};
+use vigil_testkit::fuzz::{Rng, check, check_text};
 
 /// Registry data of any type and length, and the hex form History stores.
 #[test]

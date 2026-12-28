@@ -14,7 +14,7 @@
 use std::rc::Rc;
 
 use serde_json::json;
-use vigil_i18n::tr;
+use vigil_i18n::{tl, tr};
 use vigil_sys::accounts::{
     ADMINISTRATORS, GroupMember, LocalAccount, REMOTE_DESKTOP_USERS, Session, Snapshot, enabled_local_admins,
     is_person_sid, rid_of,
@@ -29,7 +29,7 @@ use windows::Win32::Security::PSID;
 use windows::Win32::System::RemoteDesktop::WTSLogoffSession;
 use windows::core::HSTRING;
 
-use crate::engine::{Builtin, Outcome, run_fn, undo_fn};
+use crate::engine::{OpDef, Outcome};
 use crate::error::{ActionError, Result, fail};
 use crate::params::Params;
 use crate::registry::win32_text;
@@ -275,17 +275,10 @@ fn op_logoff(p: Params<'_>, _store: &Store, _id: &str) -> Result<Outcome> {
     Ok(Outcome::done(tr!("signed out the session of {0}", user)))
 }
 
-pub(crate) fn builtin() -> Vec<Builtin> {
-    vec![
-        (
-            "account.group_remove",
-            run_fn(op_group_remove),
-            Some(undo_fn(undo_group_remove)),
-            false,
-        ),
-        ("account.logoff", run_fn(op_logoff), None, false),
-    ]
-}
+pub(crate) const OPS: &[OpDef] = &[
+    OpDef::new("account.group_remove", tl!("Remove from group"), op_group_remove).undo(undo_group_remove),
+    OpDef::new("account.logoff", tl!("Sign out session"), op_logoff),
+];
 
 // ------------------------------------------------------------------------------------ Windows
 

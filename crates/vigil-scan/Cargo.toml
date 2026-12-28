@@ -9,6 +9,9 @@ repository.workspace = true
 rust-version.workspace = true
 publish = false
 
+[dev-dependencies]
+vigil-testkit = { path = "../vigil-testkit" }
+
 [dependencies]
 # Collector input sent on standard input (paths in any language).
 base64 = "0.22"

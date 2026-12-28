@@ -463,18 +463,6 @@ mod tests {
         }
     }
 
-    fn junction(link: &Path, target: &Path) -> bool {
-        let cmd = vigil_sys::paths::system_dir().join("cmd.exe");
-        std::process::Command::new(cmd)
-            .args(["/d", "/c", "mklink", "/J"])
-            .arg(link)
-            .arg(target)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
-    }
-
     #[test]
     fn an_export_is_written_and_replaced_without_following_links() {
         let base = Temp::new("write");
@@ -504,10 +492,7 @@ mod tests {
     fn an_export_through_a_junction_is_refused() {
         let base = Temp::new("junction");
         let elsewhere = Temp::new("elsewhere");
-        assert!(
-            junction(&base.0.join("Reports"), &elsewhere.0),
-            "the test junction was created"
-        );
+        vigil_testkit::junction(&base.0.join("Reports"), &elsewhere.0);
         let refused = write_no_follow(&base.0.join(r"Reports\report.html"), b"x");
         assert!(refused.is_err());
         // A junction higher up: the real path differs from the one asked for.

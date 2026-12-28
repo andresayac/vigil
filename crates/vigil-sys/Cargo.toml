@@ -10,6 +10,7 @@ rust-version.workspace = true
 publish = false
 
 [dev-dependencies]
+vigil-testkit = { path = "../vigil-testkit" }
 serde_json = "1"
 
 [dependencies]
@@ -42,6 +43,7 @@ features = [
     "Win32_Storage_FileSystem",
     "Win32_System_ApplicationInstallationAndServicing",
     "Win32_System_Com",
+    "Win32_System_Diagnostics_Debug",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Environment",
     "Win32_System_IO",

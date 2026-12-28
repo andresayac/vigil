@@ -8,8 +8,6 @@
 
 mod error;
 #[cfg(test)]
-mod fuzz;
-#[cfg(test)]
 mod fuzz_tests;
 mod nt;
 pub mod paths;
@@ -25,6 +23,7 @@ pub mod cpusets;
 pub mod defender;
 pub mod drvblock;
 pub mod elevation;
+pub mod files;
 pub mod firewall;
 pub mod hooks;
 pub mod inspect;
@@ -40,6 +39,7 @@ pub mod reliability;
 pub mod restore;
 pub mod services;
 pub mod signins;
+pub mod size;
 pub mod startup;
 pub mod svcsec;
 pub mod tasks;

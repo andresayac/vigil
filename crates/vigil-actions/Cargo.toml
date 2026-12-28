@@ -12,6 +12,7 @@ publish = false
 [dependencies]
 vigil-i18n = { path = "../vigil-i18n" }
 vigil-sys = { path = "../vigil-sys" }
+vigil-maint = { path = "../vigil-maint" }
 serde = { version = "1", features = ["derive"] }
 # preserve_order: journal records keep a fixed key order.
 serde_json = { version = "1", features = ["preserve_order"] }
@@ -19,6 +20,12 @@ sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 regex = "1"
+
+# The `implement` macro (a COM sink for the Recycle Bin move) names this crate directly.
+windows-core = "0.62"
+
+[dev-dependencies]
+vigil-testkit = { path = "../vigil-testkit" }
 
 [dependencies.windows]
 version = "0.62"

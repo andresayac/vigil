@@ -1323,24 +1323,15 @@ mod tests {
         let _ = std::fs::create_dir_all(&target);
         std::fs::write(target.join("inner.txt"), b"x").ok();
         let link = dir.join("link");
-        let cmd = PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()))
-            .join(r"System32\cmd.exe");
-        let made = std::process::Command::new(cmd)
-            .args(["/c", "mklink", "/J"])
-            .arg(&link)
-            .arg(&target)
-            .output()
-            .is_ok_and(|o| o.status.success());
-        if made {
-            assert!(local_file(&link.to_string_lossy()).is_err(), "the junction itself");
-            // Through a local junction the file is still on this computer: allowed, with its real path.
-            let (through, _) = local_file(&link.join("inner.txt").to_string_lossy()).expect("local target");
-            assert!(
-                through.to_string_lossy().to_lowercase().contains("target"),
-                "{}",
-                through.display()
-            );
-        }
+        vigil_testkit::junction(&link, &target);
+        assert!(local_file(&link.to_string_lossy()).is_err(), "the junction itself");
+        // Through a local junction the file is still on this computer: allowed, with its real path.
+        let (through, _) = local_file(&link.join("inner.txt").to_string_lossy()).expect("local target");
+        assert!(
+            through.to_string_lossy().to_lowercase().contains("target"),
+            "{}",
+            through.display()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

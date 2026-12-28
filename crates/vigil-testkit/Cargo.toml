@@ -1,0 +1,12 @@
+[package]
+name = "vigil-testkit"
+description = "Helpers shared by Vigil's tests: temporary trees, links and deterministic fuzzing. Never part of the app."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]

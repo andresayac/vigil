@@ -914,4 +914,22 @@ mod tests {
         }
         assert_eq!(compared, 61);
     }
+
+    /// What a plan promises (it can be undone, it needs no administrator) is what the engine does.
+    #[test]
+    fn plans_promise_what_the_engine_does() {
+        fn check(spec: &ActionSpec) {
+            spec.steps.iter().for_each(check);
+            if !spec.steps.is_empty() || spec.op.starts_with("shell.") || spec.op == "signature.verify" {
+                return;
+            }
+            let op = vigil_actions::op(&spec.op).unwrap_or_else(|| panic!("{} is not an operation", spec.op));
+            assert!(op.reversible() || !spec.reversible, "{} cannot be undone", spec.op);
+            assert!(op.no_admin || spec.admin, "{} needs an administrator", spec.op);
+        }
+        let analysis = load("fixture-analysis.json");
+        for item in analysis.get("items").and_then(Value::as_array).into_iter().flatten() {
+            plan_actions(item, None).iter().for_each(check);
+        }
+    }
 }

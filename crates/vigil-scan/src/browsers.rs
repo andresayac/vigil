@@ -1777,7 +1777,7 @@ mod tests {
     /// broken JSON, deep nesting or huge numbers, must be read or skipped without a panic.
     #[test]
     fn hostile_profile_files_never_break_the_reader() {
-        use crate::fuzz::{Rng, check_text};
+        use vigil_testkit::fuzz::{Rng, check_text};
         let mut rng = Rng::new(28);
         let temp = Temp::new("fuzz");
         let tokens = &[

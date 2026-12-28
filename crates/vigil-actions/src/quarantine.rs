@@ -19,14 +19,15 @@ use windows::Win32::Storage::FileSystem::{
 use windows::core::{HSTRING, PCWSTR};
 
 use crate::cmdline::{basename, dirname, normalize_path, normcase};
-use crate::engine::Outcome;
+use crate::engine::{OpDef, Outcome};
 use crate::error::{ActionError, Result, fail, io_text};
 use crate::guards::guard_file;
 use crate::json_text;
 use crate::nofollow;
+use crate::params::Params;
 use crate::procs;
 use crate::store::Store;
-use vigil_i18n::tr;
+use vigil_i18n::{tl, tr};
 
 /// Never change this key: files already in quarantine are masked with it and could not be restored.
 static QKEY: LazyLock<[u8; 32]> = LazyLock::new(|| Sha256::digest(b"process-checker quarantine v1").into());
@@ -545,6 +546,19 @@ fn unmask_into(blob: &Path, output: &mut File) -> std::io::Result<String> {
     Ok(digest.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+pub(crate) const OPS: &[OpDef] = &[
+    OpDef::new("quarantine.restore", tl!("Restore from quarantine"), op_restore).no_admin(),
+    OpDef::new("quarantine.delete", tl!("Delete from quarantine"), op_delete).no_admin(),
+];
+
+fn op_restore(p: Params<'_>, store: &Store, _id: &str) -> Result<Outcome> {
+    restore_quarantined(&p.req_str("id")?, store).map(Outcome::done)
+}
+
+fn op_delete(p: Params<'_>, store: &Store, _id: &str) -> Result<Outcome> {
+    delete_quarantined(&p.req_str("id")?, store).map(Outcome::done)
+}
+
 /// Deletes the quarantined copy and its record for good.
 pub fn delete_quarantined(qid: &str, store: &Store) -> Result<String> {
     valid_id(qid)?;
@@ -556,8 +570,15 @@ pub fn delete_quarantined(qid: &str, store: &Store) -> Result<String> {
     {
         name = saved.to_string();
     }
-    let _ = fs::remove_file(store.quarantine_dir().join(format!("{qid}.bin")));
-    let _ = fs::remove_file(&meta_path);
+    // The copy first: while it is there its record stays, so it is still listed.
+    for path in [store.quarantine_dir().join(format!("{qid}.bin")), meta_path] {
+        match fs::remove_file(&path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return fail(tr!("could not delete {0}: {1}", name, io_text(&error)));
+            }
+            _ => {}
+        }
+    }
     Ok(tr!("permanently deleted {0}", name))
 }
 

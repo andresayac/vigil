@@ -511,16 +511,12 @@ pub fn came_back(old: &Fingerprint, new: &Fingerprint, now: i64) -> Vec<Alert> {
 /// item leaves the baseline at the next check, and one that is there again is reported.
 pub const REMOVED_BY_VIGIL: i64 = 0;
 
-/// Ops that make an item disappear. After one succeeds, the items it names leave the baseline at
-/// once ([`forget`]): if what installed them puts them back, that is reported, never hidden by the
-/// grace period.
-pub const REMOVING_OPS: [&str; 5] = [
-    "registry.delete",
-    "service.delete",
-    "task.delete",
-    "wmi.remove",
-    "program.remove_entry",
-];
+/// True for an operation that makes an item disappear. After one succeeds, the items it names leave
+/// the baseline at once ([`forget`]): if what installed them puts them back, that is reported, never
+/// hidden by the grace period.
+fn removes(op: &str) -> bool {
+    vigil_actions::op(op).is_some_and(|op| op.removes)
+}
 
 /// The names (lower case) a successful removing action recorded: its target and every text of its
 /// parameters (key, value name, service, task path…).
@@ -539,7 +535,7 @@ pub fn removed_names(records: &[vigil_actions::Record]) -> Vec<String> {
         }
     }
     let mut out = Vec::new();
-    for record in records.iter().filter(|r| r.ok() && REMOVING_OPS.contains(&r.op())) {
+    for record in records.iter().filter(|r| r.ok() && removes(r.op())) {
         record.0.get("target").into_iter().for_each(|v| texts(v, &mut out));
         record.0.get("params").into_iter().for_each(|v| texts(v, &mut out));
     }
@@ -3305,7 +3301,7 @@ impl Watcher {
             } else {
                 Vec::new()
             },
-            autostart: crate::autostart::enabled(),
+            autostart: vigil_actions::autostart::enabled(),
             recent: alerts.iter().take(5).cloned().collect(),
             auto_scan: crate::autoscan::view(
                 &file.settings,

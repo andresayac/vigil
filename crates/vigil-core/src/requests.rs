@@ -222,30 +222,7 @@ pub const GPU_PREFERENCE_LABEL: [(u64, &str); 3] = [
 ];
 
 pub fn size_text(value: u64) -> String {
-    let mut v = value as f64;
-    for unit in ["bytes", "KB", "MB", "GB", "TB"] {
-        if v.abs() < 1024.0 || unit == "TB" {
-            return if unit == "bytes" {
-                format!("{} bytes", thousands(value))
-            } else {
-                format!("{v:.1} {unit}")
-            };
-        }
-        v /= 1024.0;
-    }
-    String::new()
-}
-
-pub fn thousands(value: u64) -> String {
-    let digits = value.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
+    vigil_sys::size::format_size(value as f64)
 }
 
 fn base_name(path: &str) -> &str {
@@ -1217,7 +1194,7 @@ fn tuning_plan(op: &str, params: &Value, ctx: &Context<'_>) -> Result<Plan, Stri
         .irreversible(),
         "vigil.autostart" => {
             let on = flag(params, "on")?;
-            let command = crate::autostart::command().map_err(|e| e.to_string())?;
+            let command = vigil_actions::autostart::command().map_err(|e| e.to_string())?;
             spec(
                 "vigil.autostart",
                 if on {
@@ -1225,7 +1202,7 @@ fn tuning_plan(op: &str, params: &Value, ctx: &Context<'_>) -> Result<Plan, Stri
                 } else {
                     tr!("Do not start Vigil when I sign in")
                 },
-                format!(r"{}\{}", crate::autostart::RUN_KEY, vigil_sys::startup::OWN_VALUE),
+                format!(r"{}\{}", vigil_actions::autostart::RUN_KEY, vigil_sys::startup::OWN_VALUE),
                 if on {
                     tr!(
                         "Adds Vigil to the programs Windows starts when you sign in (your account only). It \

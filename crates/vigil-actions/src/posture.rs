@@ -9,14 +9,14 @@
 
 use serde_json::{Map, Value, json};
 
-use crate::engine::{Builtin, Outcome, run_fn, undo_fn};
+use crate::engine::{OpDef, Outcome};
 use crate::error::{ActionError, Result, fail};
 use crate::ops::{service_reg, service_start, service_status, stop_service, undo_service_disable};
 use crate::params::Params;
 use crate::registry::{reg_read, reg_write, restore_value};
 use crate::runner::{first_line, run, tool};
 use crate::store::Store;
-use vigil_i18n::tr;
+use vigil_i18n::{tl, tr};
 
 const UAC_KEY: &str = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System";
 const RDP_KEY: &str = r"HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp";
@@ -326,48 +326,36 @@ fn undo_features(u: Params<'_>, _store: &Store) -> Result<String> {
 
 // --------------------------------------------------------------------------- table
 
-pub(crate) fn builtin() -> Vec<Builtin> {
-    vec![
-        (
-            "posture.uac_default",
-            run_fn(op_uac_default),
-            Some(undo_fn(undo_values)),
-            false,
-        ),
-        ("posture.rdp_nla", run_fn(op_rdp_nla), Some(undo_fn(undo_values)), false),
-        (
-            "posture.autorun_off",
-            run_fn(op_autorun_off),
-            Some(undo_fn(undo_values)),
-            false,
-        ),
-        (
-            "posture.driver_blocklist_on",
-            run_fn(op_driver_blocklist_on),
-            Some(undo_fn(undo_values)),
-            false,
-        ),
-        ("posture.lsa_on", run_fn(op_lsa_on), Some(undo_fn(undo_values)), false),
-        (
-            "posture.remote_registry_off",
-            run_fn(op_remote_registry_off),
-            Some(undo_fn(undo_service_disable)),
-            false,
-        ),
-        (
-            "posture.smb1_off",
-            run_fn(op_smb1_off),
-            Some(undo_fn(undo_features)),
-            false,
-        ),
-        (
-            "posture.ps2_off",
-            run_fn(op_ps2_off),
-            Some(undo_fn(undo_features)),
-            false,
-        ),
-    ]
-}
+pub(crate) const OPS: &[OpDef] = &[
+    OpDef::new(
+        "posture.uac_default",
+        tl!("User Account Control to default"),
+        op_uac_default,
+    )
+    .undo(undo_values),
+    OpDef::new(
+        "posture.rdp_nla",
+        tl!("Require Network Level Authentication"),
+        op_rdp_nla,
+    )
+    .undo(undo_values),
+    OpDef::new("posture.autorun_off", tl!("Turn AutoRun off"), op_autorun_off).undo(undo_values),
+    OpDef::new(
+        "posture.driver_blocklist_on",
+        tl!("Vulnerable driver blocklist on"),
+        op_driver_blocklist_on,
+    )
+    .undo(undo_values),
+    OpDef::new("posture.lsa_on", tl!("LSA protection on"), op_lsa_on).undo(undo_values),
+    OpDef::new(
+        "posture.remote_registry_off",
+        tl!("Turn Remote Registry off"),
+        op_remote_registry_off,
+    )
+    .undo(undo_service_disable),
+    OpDef::new("posture.smb1_off", tl!("Turn SMBv1 off"), op_smb1_off).undo(undo_features),
+    OpDef::new("posture.ps2_off", tl!("Turn Windows PowerShell 2.0 off"), op_ps2_off).undo(undo_features),
+];
 
 #[cfg(test)]
 mod tests {

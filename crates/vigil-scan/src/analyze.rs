@@ -619,21 +619,19 @@ fn shell_extension_flag(refs: &[Ref], info: Option<&Map<String, Value>>, path: &
     None
 }
 
-/// Startup-entry references and configuration findings (modified BootExecute...).
-/// The command of Vigil's own sign-in entry (Settings > Start with Windows): this very program,
-/// started hidden in the tray. The same text as `vigil_sys::startup::own_command`.
-pub fn own_autostart_command(exe: &std::path::Path) -> String {
-    format!("\"{}\" --tray --no-elevate", exe.display())
-}
-
 /// Vigil's own entry: the user's Run value `Vigil` holding exactly that command. It is left out of
 /// the inventory like Vigil's own processes; the same name with any other command is analyzed.
 fn own_autostart(location: &str, name: &str, command: &str) -> bool {
     location.to_ascii_uppercase().starts_with("HKCU\\")
         && name.eq_ignore_ascii_case("Vigil")
-        && std::env::current_exe().is_ok_and(|exe| command.trim().eq_ignore_ascii_case(&own_autostart_command(&exe)))
+        && std::env::current_exe().is_ok_and(|exe| {
+            command
+                .trim()
+                .eq_ignore_ascii_case(&vigil_sys::startup::own_command(&exe))
+        })
 }
 
+/// Startup-entry references and configuration findings (modified BootExecute...).
 fn autorun_refs(raw: &Value) -> (Vec<Ref>, Vec<Map<String, Value>>) {
     let mut refs = Vec::new();
     let mut config = Vec::new();
@@ -2163,7 +2161,7 @@ mod tests {
     #[test]
     fn vigil_own_sign_in_entry_is_not_inventoried() {
         let exe = std::env::current_exe().expect("test program");
-        let own = own_autostart_command(&exe);
+        let own = vigil_sys::startup::own_command(&exe);
         let run = |location: &str, name: &str, command: &str| json!({"source": "run", "location": location, "name": name, "command": command, "enabled": true});
         let user_run = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
         let raw = json!({"autoruns": [

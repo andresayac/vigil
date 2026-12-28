@@ -181,7 +181,7 @@ mod imp {
     #[cfg(test)]
     #[test]
     fn any_registry_data_converts() {
-        use crate::fuzz::{Rng, check};
+        use vigil_testkit::fuzz::{Rng, check};
         use windows::Win32::System::Registry::{REG_BINARY, REG_LINK};
         let mut rng = Rng::new(30);
         let kinds = [

@@ -2,24 +2,22 @@
 //! that a parser neither panics nor stalls on one input. Seeds are fixed, so a failure repeats,
 //! and the failing input is printed (hex, cut to 256 bytes) in the message.
 
-#![allow(dead_code)]
-
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::{Duration, Instant};
 
 /// Per-input time limit. Generous for debug builds on a busy CI runner: it catches hangs and
 /// quadratic blow-ups, not ordinary slowness.
-pub(crate) const LIMIT: Duration = Duration::from_secs(2);
+pub const LIMIT: Duration = Duration::from_secs(2);
 
 /// xorshift64*: small and fast, good enough to drive parsers.
-pub(crate) struct Rng(u64);
+pub struct Rng(u64);
 
 impl Rng {
-    pub(crate) fn new(seed: u64) -> Self {
+    pub fn new(seed: u64) -> Self {
         Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
     }
 
-    pub(crate) fn next(&mut self) -> u64 {
+    pub fn next_u64(&mut self) -> u64 {
         let mut x = self.0;
         x ^= x >> 12;
         x ^= x << 25;
@@ -28,16 +26,20 @@ impl Rng {
         x.wrapping_mul(0x2545_F491_4F6C_DD1D)
     }
 
-    pub(crate) fn below(&mut self, n: usize) -> usize {
-        if n == 0 { 0 } else { (self.next() % n as u64) as usize }
+    pub fn below(&mut self, n: usize) -> usize {
+        if n == 0 {
+            0
+        } else {
+            (self.next_u64() % n as u64) as usize
+        }
     }
 
-    pub(crate) fn chance(&mut self, percent: u64) -> bool {
-        self.next() % 100 < percent
+    pub fn chance(&mut self, percent: u64) -> bool {
+        self.next_u64() % 100 < percent
     }
 
     /// Random bytes; lengths are mostly small but reach `max`.
-    pub(crate) fn bytes(&mut self, max: usize) -> Vec<u8> {
+    pub fn bytes(&mut self, max: usize) -> Vec<u8> {
         let len = if self.chance(80) {
             self.below(max.min(64) + 1)
         } else {
@@ -47,18 +49,18 @@ impl Rng {
     }
 
     /// A byte, often one that parsers treat specially (zero, all ones, DER tags and lengths).
-    pub(crate) fn byte(&mut self) -> u8 {
+    pub fn byte(&mut self) -> u8 {
         const SPECIAL: [u8; 10] = [0, 0xFF, 0x7F, 0x80, 0x30, 0x02, 0x04, 0x06, 0xA0, 0x81];
         if self.chance(30) {
             SPECIAL[self.below(SPECIAL.len())]
         } else {
-            self.next() as u8
+            self.next_u64() as u8
         }
     }
 
     /// A character: often one that matters to text parsers (controls, markup, quotes, bidi and
     /// format characters), otherwise ASCII or any scalar value.
-    pub(crate) fn any_char(&mut self) -> char {
+    pub fn any_char(&mut self) -> char {
         const SPECIAL: [char; 18] = [
             '\0', '\r', '\n', '\t', '<', '>', '&', '"', '\'', '\\', '/', '=', ';', ':', '\u{202E}', '\u{FEFF}',
             '\u{FFFF}', 'é',
@@ -72,7 +74,7 @@ impl Rng {
     }
 
     /// A string assembled from `tokens` and random characters.
-    pub(crate) fn text(&mut self, max_parts: usize, tokens: &[&str]) -> String {
+    pub fn text(&mut self, max_parts: usize, tokens: &[&str]) -> String {
         let parts = self.below(max_parts + 1);
         let mut out = String::new();
         for _ in 0..parts {
@@ -91,7 +93,7 @@ impl Rng {
 
     /// `sample` changed a little: flipped bits, special bytes, a cut, a repeated or removed
     /// slice, inserted bytes, or a 32-bit field set to an extreme value (length fields).
-    pub(crate) fn mutate(&mut self, sample: &[u8]) -> Vec<u8> {
+    pub fn mutate(&mut self, sample: &[u8]) -> Vec<u8> {
         let mut out = sample.to_vec();
         for _ in 0..1 + self.below(4) {
             if out.is_empty() {
@@ -128,7 +130,7 @@ impl Rng {
     }
 
     /// `sample` changed a little, staying valid UTF-8.
-    pub(crate) fn mutate_text(&mut self, sample: &str, tokens: &[&str]) -> String {
+    pub fn mutate_text(&mut self, sample: &str, tokens: &[&str]) -> String {
         let mut chars: Vec<char> = sample.chars().collect();
         for _ in 0..1 + self.below(4) {
             let at = self.below(chars.len() + 1);
@@ -162,7 +164,7 @@ impl Rng {
 }
 
 /// Runs `f` on one input: it must not panic and must finish within [`LIMIT`].
-pub(crate) fn check(name: &str, input: &[u8], f: impl FnOnce()) {
+pub fn check(name: &str, input: &[u8], f: impl FnOnce()) {
     let started = Instant::now();
     let outcome = catch_unwind(AssertUnwindSafe(f));
     let took = started.elapsed();
@@ -171,7 +173,7 @@ pub(crate) fn check(name: &str, input: &[u8], f: impl FnOnce()) {
 }
 
 /// [`check`] for text input.
-pub(crate) fn check_text(name: &str, input: &str, f: impl FnOnce()) {
+pub fn check_text(name: &str, input: &str, f: impl FnOnce()) {
     check(name, input.as_bytes(), f);
 }
 

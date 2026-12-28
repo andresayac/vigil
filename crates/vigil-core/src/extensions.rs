@@ -327,7 +327,8 @@ mod tests {
         let root = format!(r"HKCU\{sub}");
         let list_key = format!(r"{root}\Google\Chrome\ExtensionInstallForcelist");
         let forced = "ppppoooonnnnmmmmllllkkkkjjjjiiii;https://updates.fabrikam.example/crx";
-        vigil_actions::reg_write(&list_key, "1", &json!({"type": "REG_SZ", "data": forced})).expect("scratch policy");
+        vigil_actions::testing::reg_write(&list_key, "1", &json!({"type": "REG_SZ", "data": forced}))
+            .expect("scratch policy");
         let roots = [PolicyRoot {
             machine: false,
             key: sub.clone(),

@@ -9,7 +9,7 @@ use std::rc::Rc;
 use common::{FakeRunner, Fixture, ScratchKey};
 use serde_json::{Map, Value, json};
 use vigil_actions::testing::{redirect_setting, set_no_sleep, set_service_reg, set_service_status};
-use vigil_actions::{ActionSpec, ToolResult, execute, reg_read, reg_write, undo};
+use vigil_actions::{ActionSpec, ToolResult, execute, reg_read, testing::reg_write, undo};
 
 fn spec(op: &str) -> ActionSpec {
     ActionSpec::new(op, op, "Security posture", "", json!({}))

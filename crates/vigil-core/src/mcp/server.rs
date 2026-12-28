@@ -665,7 +665,7 @@ mod tests {
     /// lines or stops cleanly: never a panic.
     #[test]
     fn any_input_is_answered_or_refused() {
-        use crate::fuzz::{Rng, check};
+        use vigil_testkit::fuzz::{Rng, check};
         let mut rng = Rng::new(45);
         let server = server(None);
         let tokens = &[

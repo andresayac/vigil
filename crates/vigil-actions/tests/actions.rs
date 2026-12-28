@@ -5,13 +5,13 @@ mod common;
 use std::cell::Cell;
 use std::fs;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
 
 use common::{ChildProcess, FakeRunner, Fixture, ScratchKey, TempDir};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use vigil_actions::{
-    ActionSpec, Outcome, Record, SignatureInfo, Store, ToolResult, can_undo, execute, execute_plan, testing,
+    ActionError, ActionSpec, Outcome, Record, SignatureInfo, Store, ToolResult, can_undo, execute, execute_plan,
+    testing,
 };
 
 fn spec(op: &str, params: Value) -> ActionSpec {
@@ -47,7 +47,7 @@ fn quarantine_and_restore_round_trip() {
     let fx = Fixture::new();
     let original: Vec<u8> = b"MZ".iter().copied().chain((0..9000).flat_map(|_| 0u8..=255)).collect();
     let path = victim(&fx, "evil.exe", &original);
-    let outcome = vigil_actions::quarantine_file(&path, &fx.store, "test", false, false).expect("quarantine");
+    let outcome = vigil_actions::testing::quarantine_file(&path, &fx.store, "test", false, false).expect("quarantine");
     assert!(!fs::exists(&path).unwrap_or(true));
     let qid = outcome
         .undo
@@ -63,10 +63,10 @@ fn quarantine_and_restore_round_trip() {
     assert_eq!(entries[0].original_path, path);
     assert_eq!(entries[0].sha256, format!("{:x}", Sha256::digest(&original)));
     assert!(entries[0].present);
-    vigil_actions::restore_quarantined(&qid, &fx.store).expect("restore");
+    vigil_actions::testing::restore_quarantined(&qid, &fx.store).expect("restore");
     assert_eq!(fs::read(&path).expect("restored"), original);
     assert!(fx.store.quarantined().is_empty());
-    assert!(vigil_actions::restore_quarantined(&qid, &fx.store).is_err());
+    assert!(vigil_actions::testing::restore_quarantined(&qid, &fx.store).is_err());
 }
 
 fn quarantined_id(outcome: &vigil_actions::Outcome) -> String {
@@ -84,10 +84,11 @@ fn quarantine_never_follows_a_link() {
     let real = fx.tmp.path().join("real").join("deep");
     fs::create_dir_all(&real).expect("folder");
     fs::write(real.join("driver.sys"), b"MZ someone else's").expect("file");
-    common::junction(&fx.tmp.path().join("public"), &fx.tmp.path().join("real"));
+    vigil_testkit::junction(&fx.tmp.path().join("public"), &fx.tmp.path().join("real"));
     let through = fx.tmp.path().join(r"public\deep\driver.sys");
     let through = through.to_string_lossy().into_owned();
-    let refused = vigil_actions::quarantine_file(&through, &fx.store, "", false, false).expect_err("through a link");
+    let refused =
+        vigil_actions::testing::quarantine_file(&through, &fx.store, "", false, false).expect_err("through a link");
     assert!(refused.message().contains("link"), "{refused}");
     assert!(
         refused.message().contains(r"\real\deep\driver.sys"),
@@ -99,7 +100,7 @@ fn quarantine_never_follows_a_link() {
     assert_eq!(blobs, 0, "no copy left behind");
     // The junction itself is not a file either.
     let link = fx.tmp.path().join("public").to_string_lossy().into_owned();
-    assert!(vigil_actions::quarantine_file(&link, &fx.store, "", false, false).is_err());
+    assert!(vigil_actions::testing::quarantine_file(&link, &fx.store, "", false, false).is_err());
 }
 
 #[test]
@@ -111,9 +112,9 @@ fn quarantine_takes_read_only_files_and_any_spelling_of_the_path() {
     fs::set_permissions(&path, permissions).expect("read-only");
     // Startup entries spell paths as they like: other case, forward slashes, the long prefix.
     let spelled = format!(r"\\?\{}", path.to_lowercase()).replace(r"\read", "/read");
-    let outcome = vigil_actions::quarantine_file(&spelled, &fx.store, "", false, false).expect("quarantine");
+    let outcome = vigil_actions::testing::quarantine_file(&spelled, &fx.store, "", false, false).expect("quarantine");
     assert!(!std::path::Path::new(&path).exists(), "removed");
-    vigil_actions::restore_quarantined(&quarantined_id(&outcome), &fx.store).expect("restore");
+    vigil_actions::testing::restore_quarantined(&quarantined_id(&outcome), &fx.store).expect("restore");
     assert_eq!(fs::read(&path).expect("restored"), b"MZ read-only");
 }
 
@@ -125,14 +126,16 @@ fn restore_never_writes_through_a_link_and_recreates_missing_folders() {
     let path = place.join("evil.exe");
     fs::write(&path, b"MZ payload").expect("file");
     let path = path.to_string_lossy().into_owned();
-    let qid = quarantined_id(&vigil_actions::quarantine_file(&path, &fx.store, "", false, false).expect("quarantine"));
+    let qid = quarantined_id(
+        &vigil_actions::testing::quarantine_file(&path, &fx.store, "", false, false).expect("quarantine"),
+    );
 
     // The original folder swapped for a junction to somewhere else: nothing is written there.
     fs::remove_dir_all(fx.tmp.path().join("place")).expect("clear");
     let elsewhere = fx.tmp.path().join("elsewhere");
     fs::create_dir_all(elsewhere.join("deep")).expect("elsewhere");
-    common::junction(&fx.tmp.path().join("place"), &elsewhere);
-    let refused = vigil_actions::restore_quarantined(&qid, &fx.store).expect_err("through a link");
+    vigil_testkit::junction(&fx.tmp.path().join("place"), &elsewhere);
+    let refused = vigil_actions::testing::restore_quarantined(&qid, &fx.store).expect_err("through a link");
     assert!(refused.message().contains("link"), "{refused}");
     assert!(
         !elsewhere.join("deep").join("evil.exe").exists(),
@@ -145,7 +148,7 @@ fn restore_never_writes_through_a_link_and_recreates_missing_folders() {
 
     // The junction gone and the folders missing: they are created again and the file comes back.
     fs::remove_dir(fx.tmp.path().join("place")).expect("remove the junction");
-    vigil_actions::restore_quarantined(&qid, &fx.store).expect("restore");
+    vigil_actions::testing::restore_quarantined(&qid, &fx.store).expect("restore");
     assert_eq!(fs::read(&path).expect("restored"), b"MZ payload");
     assert!(
         fs::read_dir(elsewhere.join("deep"))
@@ -164,7 +167,9 @@ fn restore_refuses_a_folder_held_for_deletion_and_removes_folders_it_made() {
     let path = place.join("evil.exe");
     fs::write(&path, b"MZ payload").expect("file");
     let path = path.to_string_lossy().into_owned();
-    let qid = quarantined_id(&vigil_actions::quarantine_file(&path, &fx.store, "", false, false).expect("quarantine"));
+    let qid = quarantined_id(
+        &vigil_actions::testing::quarantine_file(&path, &fx.store, "", false, false).expect("quarantine"),
+    );
 
     // Another program holds the folder with the right to delete (or rename) it.
     let holder = fs::OpenOptions::new()
@@ -173,7 +178,7 @@ fn restore_refuses_a_folder_held_for_deletion_and_removes_folders_it_made() {
         .custom_flags(0x0200_0000) // FILE_FLAG_BACKUP_SEMANTICS
         .open(&place)
         .expect("held");
-    let refused = vigil_actions::restore_quarantined(&qid, &fx.store).expect_err("held for deletion");
+    let refused = vigil_actions::testing::restore_quarantined(&qid, &fx.store).expect_err("held for deletion");
     assert!(refused.message().contains("another program"), "{refused}");
     assert!(!fs::exists(&path).unwrap_or(true));
     drop(holder);
@@ -184,14 +189,14 @@ fn restore_refuses_a_folder_held_for_deletion_and_removes_folders_it_made() {
     let mut data = fs::read(&blob).expect("blob");
     data[0] ^= 0xFF;
     fs::write(&blob, &data).expect("damage");
-    let damaged = vigil_actions::restore_quarantined(&qid, &fx.store).expect_err("damaged");
+    let damaged = vigil_actions::testing::restore_quarantined(&qid, &fx.store).expect_err("damaged");
     assert!(damaged.message().contains("hash mismatch"), "{damaged}");
     assert!(!fx.tmp.path().join("held").exists(), "the folders it made are gone");
 
     // Undamaged, it comes back and the folders are made again.
     data[0] ^= 0xFF;
     fs::write(&blob, &data).expect("repair");
-    vigil_actions::restore_quarantined(&qid, &fx.store).expect("restore");
+    vigil_actions::testing::restore_quarantined(&qid, &fx.store).expect("restore");
     assert_eq!(fs::read(&path).expect("restored"), b"MZ payload");
 }
 
@@ -199,7 +204,9 @@ fn restore_refuses_a_folder_held_for_deletion_and_removes_folders_it_made() {
 fn restore_refuses_places_a_quarantined_file_never_came_from() {
     let fx = Fixture::new();
     let path = victim(&fx, "evil.exe", b"payload");
-    let qid = quarantined_id(&vigil_actions::quarantine_file(&path, &fx.store, "", false, false).expect("quarantine"));
+    let qid = quarantined_id(
+        &vigil_actions::testing::quarantine_file(&path, &fx.store, "", false, false).expect("quarantine"),
+    );
     let record = fx.store.quarantine_dir().join(format!("{qid}.json"));
     let original = fs::read_to_string(&record).expect("record");
     let windows = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
@@ -212,7 +219,7 @@ fn restore_refuses_places_a_quarantined_file_never_came_from() {
         meta["original_path"] = json!(forged);
         fs::write(&record, meta.to_string()).expect("forge");
         assert!(
-            vigil_actions::restore_quarantined(&qid, &fx.store).is_err(),
+            vigil_actions::testing::restore_quarantined(&qid, &fx.store).is_err(),
             "{forged} must be refused"
         );
     }
@@ -222,7 +229,7 @@ fn restore_refuses_places_a_quarantined_file_never_came_from() {
 fn restore_refuses_to_overwrite_and_detects_damage() {
     let fx = Fixture::new();
     let path = victim(&fx, "evil.exe", &b"payload".repeat(100));
-    let outcome = vigil_actions::quarantine_file(&path, &fx.store, "", false, false).expect("quarantine");
+    let outcome = vigil_actions::testing::quarantine_file(&path, &fx.store, "", false, false).expect("quarantine");
     let qid = outcome
         .undo
         .as_ref()
@@ -230,14 +237,14 @@ fn restore_refuses_to_overwrite_and_detects_damage() {
         .expect("id")
         .to_string();
     fs::write(&path, b"new file").expect("write");
-    let refused = vigil_actions::restore_quarantined(&qid, &fx.store).expect_err("overwrite");
+    let refused = vigil_actions::testing::restore_quarantined(&qid, &fx.store).expect_err("overwrite");
     assert!(refused.message().contains("already exists"), "{refused}");
     fs::remove_file(&path).expect("remove");
     let blob = fx.store.quarantine_dir().join(format!("{qid}.bin"));
     let mut data = fs::read(&blob).expect("blob");
     data[0] ^= 0xFF;
     fs::write(&blob, data).expect("damage");
-    let damaged = vigil_actions::restore_quarantined(&qid, &fx.store).expect_err("damaged");
+    let damaged = vigil_actions::testing::restore_quarantined(&qid, &fx.store).expect_err("damaged");
     assert!(damaged.message().contains("hash mismatch"), "{damaged}");
     assert!(!fs::exists(&path).unwrap_or(true));
     assert!(!fs::exists(format!("{path}.pc-restore")).unwrap_or(true));
@@ -279,7 +286,7 @@ fn execute_journals_and_undo_restores() {
 fn delete_quarantined_names_the_file() {
     let fx = Fixture::new();
     let path = victim(&fx, "tool.exe", b"xyz");
-    let outcome = vigil_actions::quarantine_file(&path, &fx.store, "", false, false).expect("quarantine");
+    let outcome = vigil_actions::testing::quarantine_file(&path, &fx.store, "", false, false).expect("quarantine");
     let qid = outcome
         .undo
         .as_ref()
@@ -287,11 +294,13 @@ fn delete_quarantined_names_the_file() {
         .expect("id")
         .to_string();
     assert_eq!(
-        vigil_actions::delete_quarantined(&qid, &fx.store).ok().as_deref(),
+        vigil_actions::testing::delete_quarantined(&qid, &fx.store)
+            .ok()
+            .as_deref(),
         Some("permanently deleted tool.exe")
     );
     assert!(fx.store.quarantined().is_empty());
-    assert!(vigil_actions::restore_quarantined("..\\..\\x", &fx.store).is_err());
+    assert!(vigil_actions::testing::restore_quarantined("..\\..\\x", &fx.store).is_err());
 }
 
 #[test]
@@ -332,7 +341,7 @@ fn registry_values_round_trip() {
         ("bin", json!({"type": "REG_BINARY", "data": {"hex": "0300000001"}})),
         ("numeric", json!({"type": 4, "data": 9})),
     ] {
-        vigil_actions::reg_write(&scratch.key, name, &snapshot).expect("write");
+        vigil_actions::testing::reg_write(&scratch.key, name, &snapshot).expect("write");
         let read = vigil_actions::reg_read(&scratch.key, name)
             .expect("read")
             .expect("value");
@@ -341,11 +350,11 @@ fn registry_values_round_trip() {
         } else {
             assert_eq!(read, snapshot, "{name}");
         }
-        vigil_actions::reg_delete(&scratch.key, name).expect("delete");
+        vigil_actions::testing::reg_delete(&scratch.key, name).expect("delete");
         assert_eq!(vigil_actions::reg_read(&scratch.key, name).expect("read"), None);
     }
-    assert!(vigil_actions::reg_delete(&scratch.key, "missing").is_ok());
-    assert!(vigil_actions::reg_write(&scratch.key, "x", &json!({"type": "REG_NOPE", "data": 1})).is_err());
+    assert!(vigil_actions::testing::reg_delete(&scratch.key, "missing").is_ok());
+    assert!(vigil_actions::testing::reg_write(&scratch.key, "x", &json!({"type": "REG_NOPE", "data": 1})).is_err());
 }
 
 #[test]
@@ -393,7 +402,7 @@ fn disable_startup_entry_and_undo() {
     let fx = Fixture::new();
     let scratch = ScratchKey::new("startup");
     let (run_key, approved) = scratch_run_keys(&scratch);
-    vigil_actions::reg_write(
+    vigil_actions::testing::reg_write(
         &run_key,
         "Updater",
         &json!({"type": "REG_SZ", "data": "C:\\x\\updater.exe"}),
@@ -424,7 +433,7 @@ fn enable_startup_entry_and_undo() {
     let fx = Fixture::new();
     let scratch = ScratchKey::new("enable");
     let (run_key, approved) = scratch_run_keys(&scratch);
-    vigil_actions::reg_write(
+    vigil_actions::testing::reg_write(
         &run_key,
         "Updater",
         &json!({"type": "REG_SZ", "data": "C:\\x\\updater.exe"}),
@@ -438,7 +447,7 @@ fn enable_startup_entry_and_undo() {
         first.message()
     );
     let off = json!({"type": "REG_BINARY", "data": {"hex": "030000000080e2c0f87adc01"}});
-    vigil_actions::reg_write(&approved, "Updater", &off).expect("w");
+    vigil_actions::testing::reg_write(&approved, "Updater", &off).expect("w");
     let record = execute(&enable, &fx.store, None, "");
     assert!(record.ok(), "{}", record.message());
     let blob = vigil_actions::reg_read(&approved, "Updater")
@@ -468,7 +477,7 @@ fn delete_startup_entry_and_undo() {
     let scratch = ScratchKey::new("delete");
     let (run_key, _approved) = scratch_run_keys(&scratch);
     let snapshot = json!({"type": "REG_EXPAND_SZ", "data": "%APPDATA%\\x\\y.exe -silent"});
-    vigil_actions::reg_write(&run_key, "Thing", &snapshot).expect("write");
+    vigil_actions::testing::reg_write(&run_key, "Thing", &snapshot).expect("write");
     let record = execute(
         &spec("registry.delete", json!({"key": run_key, "value": "Thing"})),
         &fx.store,
@@ -1011,24 +1020,30 @@ fn admin_actions_refuse_without_elevation() {
     assert!(record.message().contains("administrator"));
 }
 
+thread_local! {
+    /// What the undo handlers of `test.batch_…` did, in order.
+    static UNDONE: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn undo_batch_step(undo: testing::Params<'_>, _: &Store) -> Result<String, ActionError> {
+    let name = undo.str_or_empty("n");
+    UNDONE.with(|u| u.borrow_mut().push(name.clone()));
+    Ok(format!("undid {name}"))
+}
+
 #[test]
 fn batch_undo_runs_in_reverse_order() {
     let fx = Fixture::new();
-    let order: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-    for name in ["a", "b"] {
-        let log = order.clone();
-        vigil_actions::register(
-            &format!("test.batch_{name}"),
-            Arc::new(move |_: &Value, _: &Store, _: &str| Ok(Outcome::new(name, Some(json!({"n": name}))))),
-            Some(Arc::new(move |undo: &Value, _: &Store| {
-                log.lock()
-                    .expect("log")
-                    .push(undo["n"].as_str().unwrap_or("").to_string());
-                Ok(format!("undid {name}"))
-            })),
-            true,
-        );
-    }
+    testing::add_op(
+        "test.batch_a",
+        |_, _, _| Ok(Outcome::new("a", Some(json!({"n": "a"})))),
+        Some(undo_batch_step),
+    );
+    testing::add_op(
+        "test.batch_b",
+        |_, _, _| Ok(Outcome::new("b", Some(json!({"n": "b"})))),
+        Some(undo_batch_step),
+    );
     let mut plan = spec("plan.remove", json!({}));
     plan.steps = vec![spec("test.batch_a", json!({})), spec("test.batch_b", json!({}))];
     let labels = std::cell::RefCell::new(Vec::new());
@@ -1044,35 +1059,51 @@ fn batch_undo_runs_in_reverse_order() {
     );
     let results = vigil_actions::undo_batch(&batch, &fx.store);
     assert!(results.iter().all(|(_, error)| error.is_none()));
-    assert_eq!(*order.lock().expect("log"), ["b", "a"]);
+    assert_eq!(UNDONE.with(|u| u.borrow().clone()), ["b", "a"]);
 }
 
+/// One definition per operation: ids are unique, every one has a name in every language, and
+/// nothing is left out of the table (a new module forgotten in `ops()` would lose its operations).
 #[test]
-fn register_keeps_an_earlier_undo_handler() {
-    let fx = Fixture::new();
-    let run = |message: &'static str| -> vigil_actions::RunFn {
-        Arc::new(move |_: &Value, _: &Store, _: &str| Ok(Outcome::new(message, Some(json!({})))))
-    };
-    vigil_actions::register(
-        "test.keep",
-        run("first"),
-        Some(Arc::new(|_: &Value, _: &Store| Ok("undone".into()))),
-        false,
-    );
-    vigil_actions::register("test.keep", run("second"), None, false);
-    let record = execute(&spec("test.keep", json!({})), &fx.store, None, "");
-    assert_eq!(record.message(), "second");
-    assert!(can_undo(&record));
+fn every_operation_is_defined_once_and_named() {
+    let mut seen = std::collections::BTreeSet::new();
+    for op in vigil_actions::ops() {
+        assert!(seen.insert(op.id), "{} is defined twice", op.id);
+        assert!(!op.label.is_empty() && op.label != op.id, "{} has no name", op.id);
+        for language in ["es", "fr", "pt", "zh"] {
+            let name = vigil_i18n::with_language(language, || vigil_actions::op_label(op.id));
+            assert!(!name.is_empty() && name != op.id, "{} has no name in {language}", op.id);
+        }
+    }
+    assert!(seen.len() >= 77, "{} operations", seen.len());
+    for id in [
+        "file.quarantine",
+        "storage.clean",
+        "vigil.autostart",
+        "quarantine.delete",
+    ] {
+        assert!(seen.contains(id), "{id}");
+    }
+    // What the watch forgets at once when Vigil removes it.
+    let removing: Vec<&str> = vigil_actions::ops().filter(|op| op.removes).map(|op| op.id).collect();
+    for id in [
+        "registry.delete",
+        "service.delete",
+        "task.delete",
+        "wmi.remove",
+        "program.remove_entry",
+    ] {
+        assert!(removing.contains(&id), "{id}");
+    }
 }
 
 #[test]
 fn undo_data_is_dropped_for_operations_without_undo() {
     let fx = Fixture::new();
-    vigil_actions::register(
+    testing::add_op(
         "test.no_undo",
-        Arc::new(|_: &Value, _: &Store, _: &str| Ok(Outcome::new("done", Some(json!({"x": 1}))))),
+        |_, _, _| Ok(Outcome::new("done", Some(json!({"x": 1})))),
         None,
-        true,
     );
     let record = execute(&spec("test.no_undo", json!({})), &fx.store, None, "");
     assert!(record.ok());
@@ -1082,15 +1113,45 @@ fn undo_data_is_dropped_for_operations_without_undo() {
 #[test]
 fn a_panicking_handler_is_reported_not_propagated() {
     let fx = Fixture::new();
-    vigil_actions::register(
-        "test.panics",
-        Arc::new(|_: &Value, _: &Store, _: &str| -> Result<Outcome, vigil_actions::ActionError> { panic!("boom") }),
-        None,
-        true,
-    );
+    testing::add_op("test.panics", |_, _, _| panic!("boom"), None);
     let record = execute(&spec("test.panics", json!({})), &fx.store, None, "");
     assert!(!record.ok());
     assert_eq!(record.message(), "unexpected error: boom");
+}
+
+/// Restoring and deleting quarantined files leaves a record, like every other change.
+#[test]
+fn quarantine_changes_are_journaled() {
+    let fx = Fixture::new();
+    testing::set_admin(Some(false));
+    let path = victim(&fx, "tool.exe", b"MZ tool");
+    let quarantine = || {
+        let outcome = testing::quarantine_file(&path, &fx.store, "", false, false).expect("quarantine");
+        quarantined_id(&outcome)
+    };
+    let id = quarantine();
+    let mut action = spec("quarantine.restore", json!({"id": id}));
+    action.admin = false;
+    let record = execute(&action, &fx.store, None, "tool.exe");
+    assert!(record.ok(), "{}", record.message());
+    assert!(!can_undo(&record));
+    assert_eq!(fs::read(&path).expect("restored"), b"MZ tool");
+    let id = quarantine();
+    // The copy is held open by another program: it is still there, so it is still listed.
+    let blob = fx.store.quarantine_dir().join(format!("{id}.bin"));
+    let held = {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::File::options().read(true).share_mode(1).open(&blob).expect("held")
+    };
+    action.op = "quarantine.delete".into();
+    action.params = json!({"id": id});
+    assert!(!execute(&action, &fx.store, None, "tool.exe").ok(), "it is not gone");
+    assert_eq!(fx.store.quarantined().len(), 1);
+    drop(held);
+    assert!(execute(&action, &fx.store, None, "tool.exe").ok());
+    assert!(fx.store.quarantined().is_empty() && !blob.exists());
+    let ops: Vec<String> = fx.store.records().iter().map(|r| r.op().to_string()).collect();
+    assert_eq!(ops, ["quarantine.restore", "quarantine.delete", "quarantine.delete"]);
 }
 
 #[test]
@@ -1291,7 +1352,7 @@ fn junction_inside_the_data_folder_is_refused() {
     testing::create_dir_with_sddl(&root, &format!("O:{sid}D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)")).expect("root");
     let target = tmp.path().join("elsewhere");
     fs::create_dir_all(&target).expect("target");
-    common::junction(&root.join("backups"), &target);
+    vigil_testkit::junction(&root.join("backups"), &target);
     let error = testing::prepare_private_dir_as(&root, &sid, &[&sid, "S-1-5-18"]).expect_err("refused");
     assert!(
         error
@@ -1304,14 +1365,14 @@ fn junction_inside_the_data_folder_is_refused() {
 
     // A junction deeper inside is found too, by handle.
     fs::create_dir_all(root.join(r"scans\old")).expect("nested");
-    common::junction(&root.join(r"scans\old\link"), &target);
+    vigil_testkit::junction(&root.join(r"scans\old\link"), &target);
     let error = testing::prepare_private_dir_as(&root, &sid, &[&sid, "S-1-5-18"]).expect_err("refused");
     assert!(error.message().contains("inside the data folder"), "{error}");
     fs::remove_dir(root.join(r"scans\old\link")).expect("remove the junction only");
     assert!(target.is_dir());
 
     let linked = tmp.path().join("LinkedVigil");
-    common::junction(&linked, &target);
+    vigil_testkit::junction(&linked, &target);
     let error = testing::prepare_private_dir_as(&linked, "S-1-5-32-544", &["S-1-5-32-544"]).expect_err("refused");
     assert!(
         error.message().contains("is a junction or symbolic link. Remove it"),

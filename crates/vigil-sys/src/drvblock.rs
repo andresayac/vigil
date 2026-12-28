@@ -1585,7 +1585,7 @@ mod tests {
     /// mutated input (bit flips, cuts, length fields set to extremes) must never panic or stall.
     #[test]
     fn the_parsers_survive_any_bytes() {
-        use crate::fuzz::{Rng, check};
+        use vigil_testkit::fuzz::{Rng, check};
         let mut rng = Rng::new(10);
         let policy = synthetic([1; 20], [2; 32]);
         let econtent = [der(0x06, &[0x2b, 0x06, 0x01]), der(0xa0, &der(0x04, &policy))].concat();

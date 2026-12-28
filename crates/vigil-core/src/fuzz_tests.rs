@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use crate::fuzz::{Rng, check, check_text};
+use vigil_testkit::fuzz::{Rng, check, check_text};
 
 /// The sanitizer's whole job: after it, nothing invisible or direction-changing is left.
 #[test]

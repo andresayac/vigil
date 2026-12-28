@@ -6881,8 +6881,11 @@ dependencies = [
  "sha2 0.10.9",
  "uuid",
  "vigil-i18n",
+ "vigil-maint",
  "vigil-sys",
+ "vigil-testkit",
  "windows 0.62.2",
+ "windows-core 0.62.2",
 ]
 
 [[package]]
@@ -6915,6 +6918,7 @@ dependencies = [
  "vigil-maint",
  "vigil-scan",
  "vigil-sys",
+ "vigil-testkit",
  "windows 0.62.2",
 ]
 
@@ -6935,8 +6939,8 @@ dependencies = [
  "sha2 0.10.9",
  "vigil-i18n",
  "vigil-sys",
+ "vigil-testkit",
  "windows 0.62.2",
- "windows-core 0.62.2",
 ]
 
 [[package]]
@@ -6952,6 +6956,7 @@ dependencies = [
  "ureq",
  "vigil-i18n",
  "vigil-sys",
+ "vigil-testkit",
  "windows 0.62.2",
 ]
 
@@ -6963,8 +6968,13 @@ dependencies = [
  "serde_json",
  "sha1_smol",
  "sha2 0.10.9",
+ "vigil-testkit",
  "windows 0.62.2",
 ]
+
+[[package]]
+name = "vigil-testkit"
+version = "2.6.0"
 
 [[package]]
 name = "vswhom"

@@ -424,19 +424,6 @@ mod tests {
         }
     }
 
-    fn junction(link: &Path, target: &Path) -> bool {
-        let cmd = PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()))
-            .join(r"System32\cmd.exe");
-        std::process::Command::new(cmd)
-            .args(["/d", "/c", "mklink", "/J"])
-            .arg(link)
-            .arg(target)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
-    }
-
     #[test]
     fn files_are_written_and_replaced_by_handle() {
         let base = Temp::new("write");
@@ -472,10 +459,7 @@ mod tests {
     fn links_below_the_base_are_refused() {
         let base = Temp::new("links");
         let elsewhere = Temp::new("elsewhere");
-        assert!(
-            junction(&base.0.join("Vigil"), &elsewhere.0),
-            "the test junction was created"
-        );
+        vigil_testkit::junction(&base.0.join("Vigil"), &elsewhere.0);
         let refused = Dir::open(&base.0, &["Vigil", "watch"], Some(&base.0));
         assert!(refused.is_err());
         assert!(
@@ -484,7 +468,7 @@ mod tests {
         );
         // A link as the last folder.
         std::fs::create_dir_all(base.0.join("Real")).ok();
-        assert!(junction(&base.0.join(r"Real\watch"), &elsewhere.0));
+        vigil_testkit::junction(&base.0.join(r"Real\watch"), &elsewhere.0);
         assert!(Dir::open(&base.0, &["Real", "watch"], Some(&base.0)).is_err());
         // A base that resolves outside the folder it must be in.
         assert!(Dir::open(&elsewhere.0, &["x"], Some(&base.0)).is_err());

@@ -27,10 +27,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use vigil_i18n::tr;
 
-use super::{Cancel, format_size, group_thousands};
+use super::{Cancel, format_size};
 use crate::error::{MaintError, MaintErrorKind};
 use crate::walk::listings;
 use crate::win::{ATTR_NOT_LOCAL, ATTR_REPARSE_POINT, Entry};
+use vigil_sys::size::thousands;
 
 /// FILE_READ_ATTRIBUTES.
 const READ_ATTRIBUTES: u32 = 0x80;
@@ -554,8 +555,8 @@ pub fn find_duplicates(
             next_report = now + Duration::from_millis(250);
             progress(&tr!(
                 "{0} files in {1} folders · {2}",
-                group_thousands(&scan.files.to_string()),
-                group_thousands(&scan.folders.to_string()),
+                thousands(scan.files as u64),
+                thousands(scan.folders as u64),
                 listing.folder.display()
             ));
         }
@@ -584,8 +585,8 @@ pub fn find_duplicates(
             progress(&tr!(
                 "{0}: {1} of {2} files · {3} read",
                 stage,
-                group_thousands(&finished.to_string()),
-                group_thousands(&total.to_string()),
+                thousands(finished),
+                thousands(total),
                 format_size(read.load(Ordering::Relaxed) as f64)
             ));
         }
@@ -685,8 +686,8 @@ mod tests {
     use std::fs;
 
     use super::super::NeverCancel;
-    use super::super::tests::TempTree;
     use super::*;
+    use vigil_testkit::TempTree;
 
     fn options(min_size: u64) -> DupOptions {
         DupOptions {
@@ -922,8 +923,8 @@ mod tests {
 #[cfg(test)]
 mod smoke {
     use super::super::NeverCancel;
-    use super::super::tests::TempTree;
     use super::*;
+    use vigil_testkit::TempTree;
 
     /// A bigger temporary tree, counts only: `cargo test -p vigil-maint dupes::smoke -- --ignored --nocapture`
     #[test]

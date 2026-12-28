@@ -8,9 +8,10 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use super::{Cancel, format_size, group_thousands};
+use super::{Cancel, format_size};
 use crate::walk::listings;
 use crate::win::{ATTR_DIRECTORY, ATTR_NOT_LOCAL, Entry};
+use vigil_sys::size::thousands;
 
 /// A folder or file of a space scan.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -396,7 +397,7 @@ pub(crate) fn scan_space_with_budget(
             next_report = now + Duration::from_millis(250);
             progress(&format!(
                 "{} files · {} · {}",
-                group_thousands(&files.to_string()),
+                thousands(files),
                 format_size(tree.open_bytes(top) as f64),
                 listing.folder.display()
             ));

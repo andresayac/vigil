@@ -153,12 +153,7 @@ fn main() {
         None
     } else {
         match vigil_core::state::AppState::new() {
-            Ok(state) => {
-                // The actions that live outside the engine (cleanup, Vigil's own start at sign-in).
-                vigil_core::storage_ops::register_all();
-                vigil_core::autostart::register_all();
-                Some(Arc::new(state))
-            }
+            Ok(state) => Some(Arc::new(state)),
             Err(error) => {
                 vigil_core::confirm::tell(
                     windows::Win32::Foundation::HWND(std::ptr::null_mut()),

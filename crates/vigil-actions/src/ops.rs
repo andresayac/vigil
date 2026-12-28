@@ -14,7 +14,7 @@ use windows::Win32::System::Services::{
 use windows::core::{HSTRING, PCWSTR};
 
 use crate::cmdline::{basename, expand_env, in_dir, is_abs, normalize_path, split_command, unknown_variables};
-use crate::engine::{Builtin, Outcome, run_fn, undo_fn};
+use crate::engine::{OpDef, Outcome};
 use crate::error::{ActionError, Result, fail};
 use crate::guards::{guard_file, guard_service};
 use crate::params::{Params, as_int, text_of, truthy};
@@ -23,7 +23,7 @@ use crate::quarantine::{self, new_id};
 use crate::registry::{self, Hive, read_values, reg_delete, reg_read, reg_write, restore_value, split_key, win32_text};
 use crate::runner::{self, first_line, ps, ps_ok, run, tool};
 use crate::store::Store;
-use vigil_i18n::tr;
+use vigil_i18n::{tl, tr};
 
 // --------------------------------------------------------------------------- processes
 
@@ -1382,143 +1382,63 @@ fn op_restore_point(p: Params<'_>, _store: &Store, _id: &str) -> Result<Outcome>
 
 // --------------------------------------------------------------------------- table
 
-pub(crate) fn builtin() -> Vec<Builtin> {
-    vec![
-        ("process.terminate", run_fn(op_process_terminate), None, true),
-        (
-            "process.suspend",
-            run_fn(op_process_suspend),
-            Some(undo_fn(undo_process_suspend)),
-            true,
-        ),
-        ("process.resume", run_fn(op_process_resume), None, true),
-        (
-            "service.stop",
-            run_fn(op_service_stop),
-            Some(undo_fn(undo_service_stop)),
-            false,
-        ),
-        (
-            "service.disable",
-            run_fn(op_service_disable),
-            Some(undo_fn(undo_service_disable)),
-            false,
-        ),
-        (
-            "service.delete",
-            run_fn(op_service_delete),
-            Some(undo_fn(undo_service_delete)),
-            false,
-        ),
-        ("service.start", run_fn(op_service_start), None, false),
-        ("service.restart", run_fn(op_service_restart), None, false),
-        (
-            "service.start_type",
-            run_fn(op_service_start_type),
-            Some(undo_fn(undo_service_disable)),
-            false,
-        ),
-        (
-            "driver.disable",
-            run_fn(op_driver_disable),
-            Some(undo_fn(undo_service_disable)),
-            false,
-        ),
-        (
-            "task.disable",
-            run_fn(op_task_disable),
-            Some(undo_fn(undo_task_disable)),
-            false,
-        ),
-        (
-            "task.delete",
-            run_fn(op_task_delete),
-            Some(undo_fn(undo_task_delete)),
-            false,
-        ),
-        (
-            "task.enable",
-            run_fn(op_task_enable),
-            Some(undo_fn(undo_task_enable)),
-            false,
-        ),
-        ("task.run", run_fn(op_task_run), None, false),
-        (
-            "startup.disable",
-            run_fn(op_startup_disable),
-            Some(undo_fn(undo_registry_value)),
-            false,
-        ),
-        (
-            "startup.enable",
-            run_fn(op_startup_enable),
-            Some(undo_fn(undo_registry_value)),
-            false,
-        ),
-        (
-            "registry.delete",
-            run_fn(op_registry_delete),
-            Some(undo_fn(undo_registry_value)),
-            false,
-        ),
-        (
-            "winlogon.restore",
-            run_fn(op_winlogon_restore),
-            Some(undo_fn(undo_registry_value)),
-            false,
-        ),
-        (
-            "appinit.off",
-            run_fn(op_appinit_off),
-            Some(undo_fn(undo_registry_value)),
-            false,
-        ),
-        ("wmi.remove", run_fn(op_wmi_remove), None, false),
-        (
-            "file.quarantine",
-            run_fn(op_file_quarantine),
-            Some(undo_fn(undo_file_quarantine)),
-            false,
-        ),
-        ("program.uninstall", run_fn(op_program_uninstall), None, false),
-        (
-            "firewall.block",
-            run_fn(op_firewall_block),
-            Some(undo_fn(undo_firewall_block)),
-            false,
-        ),
-        (
-            "firewall.enable",
-            run_fn(op_firewall_enable),
-            Some(undo_fn(undo_firewall_enable)),
-            false,
-        ),
-        ("defender.scan_file", run_fn(op_defender_scan_file), None, true),
-        ("defender.full_scan", run_fn(op_defender_full_scan), None, false),
-        ("defender.update", run_fn(op_defender_update), None, false),
-        ("defender.realtime_on", run_fn(op_defender_realtime), None, false),
-        (
-            "defender.remove_exclusion",
-            run_fn(op_defender_remove_exclusion),
-            Some(undo_fn(undo_defender_remove_exclusion)),
-            false,
-        ),
-        ("rdp.disable", run_fn(op_rdp_disable), Some(undo_fn(undo_values)), false),
-        (
-            "proxy.disable",
-            run_fn(op_proxy_disable),
-            Some(undo_fn(undo_values)),
-            false,
-        ),
-        (
-            "account.disable",
-            run_fn(op_account_disable),
-            Some(undo_fn(undo_account_disable)),
-            false,
-        ),
-        ("system.restore_point", run_fn(op_restore_point), None, false),
-    ]
-}
+pub(crate) const OPS: &[OpDef] = &[
+    OpDef::new("process.terminate", tl!("End process"), op_process_terminate).no_admin(),
+    OpDef::new("process.suspend", tl!("Suspend process"), op_process_suspend)
+        .undo(undo_process_suspend)
+        .no_admin(),
+    OpDef::new("process.resume", tl!("Resume process"), op_process_resume).no_admin(),
+    OpDef::new("service.stop", tl!("Stop service"), op_service_stop).undo(undo_service_stop),
+    OpDef::new("service.disable", tl!("Disable service"), op_service_disable).undo(undo_service_disable),
+    OpDef::new("service.delete", tl!("Delete service"), op_service_delete)
+        .undo(undo_service_delete)
+        .removes(),
+    OpDef::new("service.start", tl!("Start service"), op_service_start),
+    OpDef::new("service.restart", tl!("Restart service"), op_service_restart),
+    OpDef::new(
+        "service.start_type",
+        tl!("Change service startup type"),
+        op_service_start_type,
+    )
+    .undo(undo_service_disable),
+    OpDef::new("driver.disable", tl!("Disable driver"), op_driver_disable).undo(undo_service_disable),
+    OpDef::new("task.disable", tl!("Disable task"), op_task_disable).undo(undo_task_disable),
+    OpDef::new("task.delete", tl!("Delete task"), op_task_delete)
+        .undo(undo_task_delete)
+        .removes(),
+    OpDef::new("task.enable", tl!("Enable task"), op_task_enable).undo(undo_task_enable),
+    OpDef::new("task.run", tl!("Run task"), op_task_run),
+    OpDef::new("startup.disable", tl!("Disable startup entry"), op_startup_disable).undo(undo_registry_value),
+    OpDef::new("startup.enable", tl!("Enable startup entry"), op_startup_enable).undo(undo_registry_value),
+    OpDef::new("registry.delete", tl!("Delete registry value"), op_registry_delete)
+        .undo(undo_registry_value)
+        .removes(),
+    OpDef::new("winlogon.restore", tl!("Restore Winlogon value"), op_winlogon_restore).undo(undo_registry_value),
+    OpDef::new("appinit.off", tl!("Turn off AppInit DLLs"), op_appinit_off).undo(undo_registry_value),
+    OpDef::new("wmi.remove", tl!("Remove WMI subscription"), op_wmi_remove).removes(),
+    OpDef::new("file.quarantine", tl!("Quarantine file"), op_file_quarantine).undo(undo_file_quarantine),
+    OpDef::new("program.uninstall", tl!("Uninstall program"), op_program_uninstall),
+    OpDef::new("firewall.block", tl!("Block network access"), op_firewall_block).undo(undo_firewall_block),
+    OpDef::new("firewall.enable", tl!("Turn firewall on"), op_firewall_enable).undo(undo_firewall_enable),
+    OpDef::new("defender.scan_file", tl!("Defender file scan"), op_defender_scan_file).no_admin(),
+    OpDef::new("defender.full_scan", tl!("Defender full scan"), op_defender_full_scan),
+    OpDef::new("defender.update", tl!("Update Defender"), op_defender_update),
+    OpDef::new(
+        "defender.realtime_on",
+        tl!("Real-time protection on"),
+        op_defender_realtime,
+    ),
+    OpDef::new(
+        "defender.remove_exclusion",
+        tl!("Remove Defender exclusion"),
+        op_defender_remove_exclusion,
+    )
+    .undo(undo_defender_remove_exclusion),
+    OpDef::new("rdp.disable", tl!("Turn Remote Desktop off"), op_rdp_disable).undo(undo_values),
+    OpDef::new("proxy.disable", tl!("Turn proxy off"), op_proxy_disable).undo(undo_values),
+    OpDef::new("account.disable", tl!("Disable account"), op_account_disable).undo(undo_account_disable),
+    OpDef::new("system.restore_point", tl!("Restore point"), op_restore_point),
+];
 
 #[cfg(test)]
 mod tests {

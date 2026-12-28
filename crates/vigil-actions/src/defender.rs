@@ -18,12 +18,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::engine::{Builtin, Outcome, run_fn, undo_fn};
+use crate::engine::{OpDef, Outcome};
 use crate::error::{ActionError, Result, fail};
 use crate::params::Params;
 use crate::runner::{first_line, ps_ok, run};
 use crate::store::Store;
-use vigil_i18n::tr;
+use vigil_i18n::{tl, tr};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -357,20 +357,17 @@ fn op_remove_threats(_p: Params<'_>, _store: &Store, _id: &str) -> Result<Outcom
     )))
 }
 
-pub(crate) fn builtin() -> Vec<Builtin> {
-    vec![
-        ("defender.quick_scan", run_fn(op_quick_scan), None, true),
-        ("defender.cancel_scan", run_fn(op_cancel_scan), None, true),
-        ("defender.offline_scan", run_fn(op_offline_scan), None, false),
-        (
-            "defender.preference_on",
-            run_fn(op_preference_on),
-            Some(undo_fn(undo_preference)),
-            false,
-        ),
-        ("defender.remove_threats", run_fn(op_remove_threats), None, false),
-    ]
-}
+pub(crate) const OPS: &[OpDef] = &[
+    OpDef::new("defender.quick_scan", tl!("Defender quick scan"), op_quick_scan).no_admin(),
+    OpDef::new("defender.cancel_scan", tl!("Stop Defender scan"), op_cancel_scan).no_admin(),
+    OpDef::new("defender.offline_scan", tl!("Defender Offline scan"), op_offline_scan),
+    OpDef::new("defender.preference_on", tl!("Defender setting on"), op_preference_on).undo(undo_preference),
+    OpDef::new(
+        "defender.remove_threats",
+        tl!("Remove active threats"),
+        op_remove_threats,
+    ),
+];
 
 #[cfg(test)]
 mod tests {

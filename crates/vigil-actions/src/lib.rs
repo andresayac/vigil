@@ -15,6 +15,7 @@
 //! The journal, the quarantine records and the backups have stable formats (see `tests/data/formats`), so
 //! History can always undo what an earlier session recorded and restore what it quarantined.
 
+pub mod autostart;
 mod browser;
 mod cmdline;
 mod datadir;
@@ -22,8 +23,6 @@ pub mod desktop;
 mod engine;
 mod error;
 mod firewall;
-#[cfg(test)]
-mod fuzz;
 #[cfg(test)]
 mod fuzz_tests;
 mod guards;
@@ -39,6 +38,7 @@ mod quarantine;
 mod registry;
 mod runner;
 mod signature;
+mod storage;
 mod store;
 mod tuning;
 
@@ -50,9 +50,7 @@ pub mod shell;
 pub mod testing;
 
 pub use datadir::{data_dir, data_dir_warning, is_admin, is_reparse_point, record_data_dir_notice};
-pub use engine::{
-    ActionSpec, Outcome, RunFn, UndoFn, can_undo, execute, execute_plan, known_ops, register, undo, undo_batch,
-};
+pub use engine::{ActionSpec, OpDef, Outcome, can_undo, execute, execute_plan, op, ops, undo, undo_batch};
 pub use error::ActionError;
 pub use guards::{ESSENTIAL_SERVICES, guard_file, guard_service};
 pub use labels::{known_op_label, op_label};
@@ -62,12 +60,10 @@ pub use ops::{
     task_stores_password,
 };
 pub use procs::{CRITICAL_PROCESSES, Proc, find_processes, io_memory_priority, process_protection};
-pub use quarantine::{delete_quarantined, mask, quarantine_file, restore_quarantined};
-pub use registry::{reg_delete, reg_read, reg_write, restore_value, split_key};
+pub use registry::{reg_read, split_key};
 pub use runner::{Runner, SystemRunner, ToolResult, first_line, set_runner};
 pub use signature::{SignatureInfo, is_microsoft_signed, verify_signature, verify_signatures};
 pub use store::{QuarantineEntry, Record, Store};
-pub use tuning::size_text;
 
 /// Runs a PowerShell snippet through the current runner; `values` become `$env:PC_<NAME>`.
 #[doc(hidden)]

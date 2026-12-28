@@ -316,7 +316,7 @@ fn gpu_preference_keeps_other_fields_and_is_undone() {
     let scratch = ScratchKey::new("Tuning");
     testing::redirect_setting("gpu", &scratch.key);
     let exe = std::env::current_exe().expect("exe").to_string_lossy().into_owned();
-    vigil_actions::reg_write(
+    vigil_actions::testing::reg_write(
         &scratch.key,
         &exe,
         &json!({"type": "REG_SZ", "data": "SwapEffectUpgradeEnable=1;"}),

@@ -1795,19 +1795,7 @@ mod tests {
         let outside = Tree::new("links-target");
         outside.file(r"secret\.env", &format!("API_TOKEN={FAKE_SECRET}\n"));
         fs::create_dir_all(tree.0.join("Documents")).expect("folder");
-        // A junction needs no special rights (a symbolic link does).
-        let made = std::process::Command::new(
-            std::path::Path::new(&std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()))
-                .join(r"System32\cmd.exe"),
-        )
-        .args(["/c", "mklink", "/J"])
-        .arg(tree.0.join(r"Documents\linked"))
-        .arg(outside.0.join("secret"))
-        .output()
-        .is_ok_and(|o| o.status.success());
-        if !made {
-            return;
-        }
+        vigil_testkit::junction(&tree.0.join(r"Documents\linked"), &outside.0.join("secret"));
         let places = Places {
             user_roots: vec![(tree.0.join("Documents"), 2)],
             ..Places::default()

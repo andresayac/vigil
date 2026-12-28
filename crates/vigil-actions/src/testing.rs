@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use serde_json::{Map, Value};
 
+use crate::engine::{OpDef, RunOp, UndoOp};
 use crate::error::Result;
 use crate::signature::SignatureInfo;
 
@@ -18,6 +19,11 @@ type ServiceStatusFn = Rc<dyn Fn(&str) -> Option<String>>;
 type ApprovedFn = Rc<dyn Fn(&str) -> Option<String>>;
 /// Stands in for Explorer starting something as the signed-in user: (file, arguments, folder).
 pub type UserLaunchFn = Rc<dyn Fn(&str, &str, &str) -> Result<()>>;
+
+/// What only the engine's own operations may do: open to the tests, never used by the app.
+pub use crate::params::Params;
+pub use crate::quarantine::{delete_quarantined, mask, quarantine_file, restore_quarantined};
+pub use crate::registry::{reg_delete, reg_write, restore_value};
 
 #[derive(Default)]
 struct Seams {
@@ -33,10 +39,26 @@ struct Seams {
     policy_root: Option<String>,
     account_backend: Option<Rc<dyn crate::accounts::AccountBackend>>,
     user_launch: Option<UserLaunchFn>,
+    ops: Vec<&'static OpDef>,
 }
 
 thread_local! {
     static SEAMS: RefCell<Seams> = RefCell::new(Seams::default());
+}
+
+/// Adds an operation of a test (`test.…`) to the engine, for this thread.
+pub fn add_op(id: &'static str, run: RunOp, undo: Option<UndoOp>) {
+    if id.starts_with("test.") {
+        let mut def = OpDef::new(id, id, run).no_admin();
+        if let Some(undo) = undo {
+            def = def.undo(undo);
+        }
+        SEAMS.with(|s| s.borrow_mut().ops.push(Box::leak(Box::new(def))));
+    }
+}
+
+pub(crate) fn op(id: &str) -> Option<&'static OpDef> {
+    SEAMS.with(|s| s.borrow().ops.iter().copied().find(|op| op.id == id))
 }
 
 /// Replaces the accounts the account operations read and change (a fake that records the calls).

@@ -7,7 +7,7 @@ use windows::Win32::System::Registry::{
     REG_VALUE_TYPE,
 };
 
-use crate::fuzz::{Rng, check, check_text};
+use vigil_testkit::fuzz::{Rng, check, check_text};
 
 const EVENT: &str = r#"<?xml version="1.0"?><Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Kernel-Power" Guid="{331C3B3A-2005-44C2-AC5E-77220C37D6B4}"/><EventID Qualifiers="0">41</EventID><Version>8</Version><Level>1</Level><TimeCreated SystemTime="2026-11-01T10:00:00.1234567Z"/><EventRecordID>123</EventRecordID><Computer>PC-VICTIM</Computer></System><EventData><Data Name="BugcheckCode">209</Data><Data Name="BugcheckParameter1">0xfffff80312345678</Data><Data Name="LogonType">10</Data><Data Name="IpAddress">203.0.113.5</Data><Data Name="TargetUserName">jdoe</Data><Data Name="Status">0xc000006d</Data><Data Name="updateTitle">2026-11 Cumulative Update (KB5050009)</Data><Data Name="errorCode">0x80073701</Data><Data Name="WakeSourceText">Power Button</Data><Data Name="Name">Contoso Updater</Data><Data Name="DegradationTime">1500</Data><Data>&amp;&lt;&#65;&#x42;</Data></EventData></Event>"#;
 
@@ -314,7 +314,7 @@ fn driver_paths_survive_anything() {
 fn battery_figures_decode_any_values() {
     use windows::Win32::System::Power::{BATTERY_INFORMATION, BATTERY_STATUS};
     let mut rng = Rng::new(11);
-    let pick = |rng: &mut Rng| [0u32, 1, 99, 0xFFFF_FFFF, 0x7FFF_FFFF, rng.next() as u32][rng.below(6)];
+    let pick = |rng: &mut Rng| [0u32, 1, 99, 0xFFFF_FFFF, 0x7FFF_FFFF, rng.next_u64() as u32][rng.below(6)];
     for _ in 0..3_000 {
         let mut chemistry = [0u8; 4];
         for b in &mut chemistry {

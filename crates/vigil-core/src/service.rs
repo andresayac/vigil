@@ -19,7 +19,7 @@ use vigil_actions::{ActionSpec, Record};
 use vigil_scan::model::Analysis;
 
 use crate::confirm::{Answer, Prompt};
-use crate::planner::spec;
+use crate::planner::{SpecExt, spec};
 use crate::requests::{self, Context, Plan, Request};
 use crate::state::AppState;
 
@@ -505,12 +505,21 @@ fn quarantine_action(st: &AppState, id: String, delete: bool, ui: &dyn Ui) -> Re
     if confirm(ui, &prompt) == Answer::Cancel {
         return Ok(ActionOutcome::cancelled());
     }
-    let result = if delete {
-        vigil_actions::delete_quarantined(&id, &st.store)
+    let op = if delete {
+        "quarantine.delete"
     } else {
-        vigil_actions::restore_quarantined(&id, &st.store)
+        "quarantine.restore"
     };
-    result.map(ActionOutcome::message).map_err(|e| e.to_string())
+    let action = spec(op, prompt.title, entry.original_path, "")
+        .params(json!({"id": id}))
+        .irreversible()
+        .no_admin();
+    let record = vigil_actions::execute(&action, &st.store, None, &entry.name);
+    if record.ok() {
+        Ok(ActionOutcome::message(record.message()))
+    } else {
+        Err(record.message().to_string())
+    }
 }
 
 #[cfg(test)]

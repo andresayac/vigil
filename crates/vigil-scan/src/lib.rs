@@ -38,8 +38,6 @@ mod engine;
 mod error;
 mod firewall;
 #[cfg(test)]
-mod fuzz;
-#[cfg(test)]
 mod fuzz_tests;
 mod hooks;
 mod ip;
@@ -59,7 +57,7 @@ mod winreg;
 #[cfg(test)]
 mod reference;
 
-pub use analyze::{own_autostart_command, signature_text};
+pub use analyze::signature_text;
 pub use engine::{local_verdict, sort_for_report};
 pub use error::ScanError;
 

@@ -7,7 +7,10 @@ use std::path::Path;
 
 use common::{Fixture, ScratchKey};
 use serde_json::{Value, json};
-use vigil_actions::{ActionSpec, execute, reg_read, reg_write, testing};
+use vigil_actions::{
+    ActionSpec, execute, reg_read,
+    testing::{self, reg_write},
+};
 
 fn spec(key: &str) -> ActionSpec {
     ActionSpec::new(

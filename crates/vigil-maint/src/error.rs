@@ -8,7 +8,7 @@ pub enum MaintErrorKind {
     InvalidPath,
     /// A path that should exist does not.
     NotFound,
-    /// The operation does not apply there (network or removable drive without a Recycle Bin).
+    /// The operation does not apply there (a network location, a system folder).
     Unsupported,
     /// A Windows call failed.
     Windows,
@@ -21,8 +21,6 @@ pub enum MaintErrorKind {
 pub struct MaintError {
     pub kind: MaintErrorKind,
     pub message: String,
-    /// Win32 error or HRESULT, when the error comes from Windows.
-    pub code: Option<i64>,
 }
 
 impl MaintError {
@@ -30,15 +28,6 @@ impl MaintError {
         Self {
             kind,
             message: message.into(),
-            code: None,
-        }
-    }
-
-    pub(crate) fn windows(message: impl Into<String>, code: i64) -> Self {
-        Self {
-            kind: MaintErrorKind::Windows,
-            message: message.into(),
-            code: Some(code),
         }
     }
 }
