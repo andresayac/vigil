@@ -612,6 +612,23 @@ pub fn forget_removed(records: &[vigil_actions::Record], private: Option<&Path>)
     }
 }
 
+/// The alerts saved on this computer that this copy may read, newest first, for readers without a
+/// [`Watcher`] (the AI tools); `None` when the watch has not run yet. An elevated copy adds the ones
+/// kept for administrators only, as the window does.
+pub fn saved_alerts(elevated: bool) -> Option<Vec<Alert>> {
+    let private = elevated.then(|| Store::new(vigil_sys::paths::program_data().join("Vigil").join("watch")));
+    alerts_of(Store::in_profile().as_ref(), private.as_ref())
+}
+
+/// The alerts of the user's state and of the administrators' one, those that exist.
+fn alerts_of(shared: Option<&Store>, private: Option<&Store>) -> Option<Vec<Alert>> {
+    let read = |store: Option<&Store>| store.filter(|s| s.path().exists()).map(|s| s.load().alerts);
+    match (read(shared), read(private)) {
+        (None, None) => None,
+        (shared, private) => Some(merge_alerts(shared.unwrap_or_default(), private.unwrap_or_default())),
+    }
+}
+
 /// [`diff`] without the items that came back.
 fn diff_items(old: &Fingerprint, new: &Fingerprint) -> Vec<Alert> {
     let mut out = Vec::new();
@@ -3478,6 +3495,46 @@ impl Watcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `tests/data/watch.json` is a saved state with every key. It must keep opening, and be saved
+    /// with the same keys: other copies of Vigil read this file.
+    #[test]
+    fn a_saved_state_opens_and_is_saved_with_the_same_keys() {
+        let text = include_str!("../tests/data/watch.json");
+        let file: WatchFile = serde_json::from_str(text).expect("it opens");
+        assert_eq!(file.alerts.len(), 2);
+        assert!(file.alerts[0].private && file.alerts[1].mirror);
+        assert_eq!(file.baseline.version, FINGERPRINT_VERSION);
+        let expected: serde_json::Value = serde_json::from_str(text).expect("JSON");
+        assert_eq!(serde_json::to_value(&file).expect("it is saved"), expected);
+    }
+
+    #[test]
+    fn readers_without_a_watcher_see_what_the_window_shows() {
+        let temp = std::env::temp_dir().join(format!("vigil-alerts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        std::fs::create_dir_all(&temp).expect("a temporary folder");
+        let (user, admin) = (Store::new(temp.join("user")), Store::new(temp.join("admin")));
+        assert_eq!(alerts_of(Some(&user), Some(&admin)), None);
+        let put = |store: &Store, title: &str, private: bool| {
+            let mut new = alert("task", "warning", "tasks", title.into(), String::new());
+            new.private = private;
+            store.update(|file| file.add_alerts(vec![new], 1)).expect("saved");
+        };
+        put(&user, "shared", false);
+        put(&admin, "for administrators", true);
+        let titles = |alerts: Option<Vec<Alert>>| {
+            let mut titles: Vec<String> = alerts.unwrap_or_default().into_iter().map(|a| a.title).collect();
+            titles.sort();
+            titles
+        };
+        assert_eq!(titles(alerts_of(Some(&user), None)), ["shared"]);
+        assert_eq!(
+            titles(alerts_of(Some(&user), Some(&admin))),
+            ["for administrators", "shared"]
+        );
+        let _ = std::fs::remove_dir_all(&temp);
+    }
 
     fn startup(name: &str, command: &str, enabled: bool) -> StartupPrint {
         StartupPrint {

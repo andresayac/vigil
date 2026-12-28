@@ -460,10 +460,8 @@ pub fn ai_models(st: &AppState, provider: &str, endpoint: &str) -> Result<Vec<St
 }
 
 /// A service with whether Vigil refuses to change it.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct ServiceView {
-    #[serde(flatten)]
     pub service: vigil_sys::services::Service,
     pub protected: bool,
 }

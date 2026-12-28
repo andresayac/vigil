@@ -106,7 +106,7 @@ fn any_watch_file_loads_or_is_set_aside() {
     let mut rng = Rng::new(42);
     let temp = Temp::new("watch");
     let dir = temp.0.join("watch");
-    let sample = br#"{"settings":{"watching":true,"language":"es","scanSchedule":"daily","scanTime":"03:00"},"alerts":[{"id":1,"kind":"service","severity":"warning","title":"New service","detail":"x","page":"services","timeMs":1}],"nextId":2,"fingerprint":{"version":3,"startup":{},"services":{},"absent":{}},"update":{"lastCheckMs":1}}"#;
+    let sample = include_bytes!("../tests/data/watch.json");
     for case in 0..150 {
         let bytes = match case % 3 {
             0 => rng.bytes(600),

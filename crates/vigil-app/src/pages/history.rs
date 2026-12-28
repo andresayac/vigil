@@ -181,17 +181,8 @@ impl HistoryPage {
             }
             Some(core) => common::read(
                 cx,
-                move || {
-                    let mut records: Vec<Entry> = core
-                        .store
-                        .records()
-                        .iter()
-                        .map(|r| Entry::from_json(&vigil_core::service::record_json(r)))
-                        .collect();
-                    records.reverse();
-                    records
-                },
-                |page, entries, cx| {
+                move || vigil_core::api::journal(&core).iter().map(Entry::from_json).collect(),
+                |page, entries: Vec<Entry>, cx| {
                     page.entries = entries;
                     page.fill(cx);
                 },

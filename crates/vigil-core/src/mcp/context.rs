@@ -80,8 +80,8 @@ pub fn call(ctx: &Context, name: &str, input: &Value) -> Result<Value, String> {
     match name {
         "get_scan_summary" => scan_summary(report(ctx)?),
         "get_related" => related(report(ctx)?, input),
-        "get_process_events" => process_events(input),
-        "get_file_history" => file_history(input),
+        "get_process_events" => process_events(ctx, input),
+        "get_file_history" => file_history(ctx, input),
         other => Err(format!("unknown tool {other:?}")),
     }
 }
@@ -444,7 +444,7 @@ fn log_events(
     }
 }
 
-fn process_events(input: &Value) -> Result<Value, String> {
+fn process_events(ctx: &Context, input: &Value) -> Result<Value, String> {
     let target = Target::from_input(input)?;
     let days = u32::try_from(arg_usize(input, "days", 30, 90).max(1)).unwrap_or(30);
     let mut notes: Vec<String> = Vec::new();
@@ -514,20 +514,16 @@ fn process_events(input: &Value) -> Result<Value, String> {
         },
     ));
     // Background-watch alerts that name it.
-    if let Some(store) = crate::watch::Store::in_profile().filter(|s| s.path().exists()) {
-        let since_alerts = since;
-        events.extend(
-            store
-                .load()
-                .alerts
-                .iter()
-                .filter(|a| a.time >= since_alerts)
-                .filter_map(|a| {
-                    let how = target.matched(&format!("{}\n{}", a.title, a.detail))?;
-                    Some(event(a.time, "watch_alert", &a.title, &a.detail, how))
-                }),
-        );
-    }
+    events.extend(
+        crate::watch::saved_alerts(ctx.elevated)
+            .unwrap_or_default()
+            .iter()
+            .filter(|a| a.time >= since)
+            .filter_map(|a| {
+                let how = target.matched(&format!("{}\n{}", a.title, a.detail))?;
+                Some(event(a.time, "watch_alert", &a.title, &a.detail, how))
+            }),
+    );
     // Scheduled tasks that run it now (with when they were registered).
     let tasks: Vec<Value> = match vigil_sys::tasks::list() {
         Ok(list) => list
@@ -661,14 +657,10 @@ fn seen_in_scans(path: &str) -> Value {
 }
 
 /// Background-watch alerts that name `path`: how many, the first and the last.
-fn watch_mentions(path: &str) -> Value {
-    let Some(store) = crate::watch::Store::in_profile().filter(|s| s.path().exists()) else {
-        return json!({"count": 0});
-    };
+fn watch_mentions(ctx: &Context, path: &str) -> Value {
     let wanted = lower(path);
-    let mut times: Vec<(i64, String)> = store
-        .load()
-        .alerts
+    let mut times: Vec<(i64, String)> = crate::watch::saved_alerts(ctx.elevated)
+        .unwrap_or_default()
         .iter()
         .filter(|a| lower(&a.detail).contains(&wanted) || lower(&a.title).contains(&wanted))
         .map(|a| (a.time, a.title.clone()))
@@ -710,7 +702,7 @@ fn prefetch(path: &str) -> Value {
     })
 }
 
-fn file_history(input: &Value) -> Result<Value, String> {
+fn file_history(ctx: &Context, input: &Value) -> Result<Value, String> {
     let (path, metadata) = super::registry::local_file(arg_str(input, "path"))?;
     let text = path.to_string_lossy().into_owned();
     let signature = vigil_actions::verify_signature(&path).ok().map(|s| {
@@ -744,7 +736,7 @@ fn file_history(input: &Value) -> Result<Value, String> {
             "mark_of_the_web": mark_of_the_web(&path),
             "signature": signature,
             "vigil_scans": seen_in_scans(&text),
-            "watch_alerts": watch_mentions(&text),
+            "watch_alerts": watch_mentions(ctx, &text),
             "prefetch": prefetch(&text),
         }),
         10,

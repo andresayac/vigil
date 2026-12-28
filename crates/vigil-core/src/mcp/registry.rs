@@ -455,7 +455,7 @@ pub fn call(ctx: &Context, name: &str, input: &Value) -> Result<Value, String> {
         "get_reliability_summary" => reliability(input),
         "get_updates" => Ok(compact(&to_value(&vigil_sys::updates::read()), 30)),
         "get_power" => Ok(compact(&to_value(&vigil_sys::power::read()), 30)),
-        "list_alerts" => alerts(input),
+        "list_alerts" => alerts(ctx, input),
         "check_file" => check_file(input),
         "get_scan_summary" | "get_related" | "get_process_events" | "get_file_history" => {
             super::context::call(ctx, name, input)
@@ -907,17 +907,12 @@ fn reliability(input: &Value) -> Result<Value, String> {
     ))
 }
 
-fn alerts(input: &Value) -> Result<Value, String> {
-    let Some(store) = crate::watch::Store::in_profile() else {
-        return Ok(json!({"items": [], "note": "The background watch has no saved state for this user."}));
-    };
-    if !store.path().exists() {
+fn alerts(ctx: &Context, input: &Value) -> Result<Value, String> {
+    let Some(alerts) = crate::watch::saved_alerts(ctx.elevated) else {
         return Ok(json!({"items": [], "note": "The background watch has not run yet for this user."}));
-    }
-    let file = store.load();
+    };
     let unread = arg_bool(input, "unread_only");
-    let items: Vec<Value> = file
-        .alerts
+    let items: Vec<Value> = alerts
         .iter()
         .filter(|a| !unread || !a.read)
         .take(limit(input))
