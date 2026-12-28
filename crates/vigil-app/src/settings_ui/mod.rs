@@ -289,7 +289,7 @@ impl SettingsView {
             .flex_col()
             .flex_none()
             .gap(px(2.))
-            .w(px(200.))
+            .w(px(228.))
             .children(Section::ALL.map(|section| {
                 let on = section == self.section;
                 FButton::new(ElementId::Name(format!("se-{}", section.key()).into()), Kind::Subtle)
