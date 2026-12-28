@@ -26,6 +26,7 @@ use windows::Win32::UI::Shell::SHLoadIndirectString;
 use windows::core::{BSTR, Interface, PCWSTR};
 
 use crate::SysError;
+use crate::folders::Folders;
 use crate::util::{from_wide, wide};
 
 /// The description `firewall.block` gives the rules it creates.
@@ -297,79 +298,6 @@ pub fn assign_keys(rules: &mut [FirewallRule]) {
 }
 
 // ------------------------------------------------------------------------------ analysis
-
-/// Folders a standard user can write to, for the "program in a user-writable folder" flag.
-#[derive(Debug, Clone, Default)]
-pub struct Folders {
-    writable: Vec<String>,
-    protected: Vec<String>,
-}
-
-impl Folders {
-    /// `writable` and `protected` are folder paths; a path is writable when the longest folder
-    /// that contains it is a writable one (so `C:\Windows\Temp` stays writable inside the
-    /// protected `C:\Windows`).
-    pub fn new(writable: &[&str], protected: &[&str]) -> Self {
-        let clean = |dirs: &[&str]| {
-            dirs.iter()
-                .map(|d| d.trim().trim_end_matches('\\').to_lowercase())
-                .filter(|d| !d.is_empty())
-                .collect()
-        };
-        Self {
-            writable: clean(writable),
-            protected: clean(protected),
-        }
-    }
-
-    /// This computer's, from Windows (never the environment, which the user controls): the profile
-    /// folders, ProgramData, temp folders and `C:\Users` are writable; Windows, the
-    /// Program Files folders and `ProgramData\Microsoft` are not.
-    pub fn live() -> Self {
-        let text = |p: std::path::PathBuf| p.display().to_string();
-        let root = text(crate::paths::windows_dir());
-        let drive = root.get(..2).unwrap_or("C:").to_string();
-        let program_data = text(crate::paths::program_data());
-        let writable = [
-            crate::paths::profile().map(text).unwrap_or_default(),
-            crate::paths::local_app_data()
-                .map(|local| text(local.join("Temp")))
-                .unwrap_or_default(),
-            program_data.clone(),
-            format!(r"{drive}\Users"),
-            format!(r"{root}\Temp"),
-        ];
-        let protected = [
-            root,
-            text(crate::paths::program_files()),
-            text(crate::paths::program_files_x86()),
-            text(crate::paths::program_files()),
-            if program_data.is_empty() {
-                String::new()
-            } else {
-                format!(r"{program_data}\Microsoft")
-            },
-        ];
-        let writable: Vec<&str> = writable.iter().map(String::as_str).collect();
-        let protected: Vec<&str> = protected.iter().map(String::as_str).collect();
-        Self::new(&writable, &protected)
-    }
-
-    pub fn user_writable(&self, path: &str) -> bool {
-        let path = path.trim().to_lowercase();
-        let longest = |dirs: &[String]| {
-            dirs.iter()
-                .filter(|d| path.starts_with(&format!("{d}\\")))
-                .map(String::len)
-                .max()
-        };
-        match (longest(&self.writable), longest(&self.protected)) {
-            (Some(writable), Some(protected)) => writable > protected,
-            (Some(_), None) => true,
-            _ => false,
-        }
-    }
-}
 
 /// Why an enabled rule deserves a look:
 /// * `open_public`: an inbound allow rule for public networks that accepts any remote address for
@@ -768,18 +696,6 @@ mod tests {
         assert!(!ports_include("", 22));
         assert!(!ports_include("RPC", 22));
         assert!(!ports_include("2200-x", 2201));
-    }
-
-    #[test]
-    fn writable_folders_follow_the_longest_match() {
-        let f = folders();
-        assert!(f.user_writable(r"C:\Users\jdoe\AppData\Roaming\Tool\tool.exe"));
-        assert!(f.user_writable(r"c:\programdata\updater\up.exe"));
-        assert!(f.user_writable(r"C:\Windows\Temp\x.exe"));
-        assert!(!f.user_writable(r"C:\Windows\System32\svchost.exe"));
-        assert!(!f.user_writable(r"C:\ProgramData\Microsoft\Windows Defender\MsMpEng.exe"));
-        assert!(!f.user_writable(r"C:\Program Files\App\app.exe"));
-        assert!(!f.user_writable(r"D:\Games\game.exe"));
     }
 
     #[test]

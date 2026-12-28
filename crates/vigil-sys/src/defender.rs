@@ -31,7 +31,7 @@ use windows::Win32::System::Wmi::{
 use windows::core::{BSTR, HSTRING, PCWSTR};
 
 use crate::SysError;
-use crate::firewall::Folders;
+use crate::folders::Folders;
 use crate::startup::expand;
 use crate::util::now_unix_ms;
 

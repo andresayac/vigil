@@ -25,6 +25,7 @@ pub mod drvblock;
 pub mod elevation;
 pub mod files;
 pub mod firewall;
+pub mod folders;
 pub mod hooks;
 pub mod inspect;
 pub mod location;

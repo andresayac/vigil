@@ -4,8 +4,9 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 use vigil_i18n::tr;
+use vigil_sys::folders::user_writable;
 
-use super::drivers::{driver_alerts, user_writable, vulnerable_alerts};
+use super::drivers::{driver_alerts, vulnerable_alerts};
 use super::fingerprint::{BitsPrint, FINGERPRINT_VERSION, Fingerprint};
 use super::hooks::hook_alerts;
 use super::hosts::hosts_alert;

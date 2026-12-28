@@ -3,6 +3,8 @@
 use std::collections::BTreeMap;
 use vigil_i18n::tr;
 
+use vigil_sys::folders::user_writable;
+
 use super::fingerprint::DriverPrint;
 use super::{Alert, alert};
 
@@ -18,14 +20,6 @@ pub fn driver_print(list: &[vigil_sys::hooks::Driver]) -> BTreeMap<String, Drive
             )
         })
         .collect()
-}
-
-/// Whether a path is in a folder standard users can write to.
-pub(super) fn user_writable(path: &str) -> bool {
-    let lower = path.to_lowercase();
-    [r"\users\", r"\programdata\", r"\temp\", r"\appdata\"]
-        .iter()
-        .any(|part| lower.contains(part))
 }
 
 pub fn driver_alerts(old: &BTreeMap<String, DriverPrint>, new: &BTreeMap<String, DriverPrint>) -> Vec<Alert> {

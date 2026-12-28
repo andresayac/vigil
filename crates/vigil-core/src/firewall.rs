@@ -7,7 +7,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use vigil_i18n::tr;
-use vigil_sys::firewall::{Firewall, FirewallProfile, FirewallRule, Folders, REMOTE_ACCESS_PORTS, Summary};
+use vigil_sys::firewall::{Firewall, FirewallProfile, FirewallRule, REMOTE_ACCESS_PORTS, Summary};
+use vigil_sys::folders::Folders;
 
 use crate::planner::{SpecExt, spec};
 use crate::requests::{Context, Plan};

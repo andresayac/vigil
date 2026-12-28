@@ -600,14 +600,6 @@ fn list_processes(input: &Value) -> Result<Value, String> {
     Ok(compact(&json!({"total": total, "items": items}), MAX_LIMIT))
 }
 
-/// A folder a standard user can usually write to (user profile, ProgramData, temp).
-fn user_writable(path: &str) -> bool {
-    let lower = path.to_lowercase();
-    ["\\users\\", "\\programdata\\", "\\temp\\", "\\windows\\temp\\"]
-        .iter()
-        .any(|p| lower.contains(p))
-}
-
 fn inspect_process(input: &Value) -> Result<Value, String> {
     let pid = input
         .get("pid")
@@ -644,7 +636,7 @@ fn inspect_process(input: &Value) -> Result<Value, String> {
     let modules: Vec<Value> = match vigil_sys::inspect::modules(pid) {
         Ok(list) => list
             .iter()
-            .filter(|m| user_writable(&m.path))
+            .filter(|m| vigil_sys::folders::user_writable(&m.path))
             .take(30)
             .map(|m| json!({"name": m.name, "path": m.path}))
             .collect(),

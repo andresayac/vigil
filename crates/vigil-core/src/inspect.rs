@@ -1,8 +1,8 @@
 //! Read-only views that several pages and the request checks share: the process inspector
-//! (modules and hosted services), scheduled tasks with their "user-writable" flag, and the test
-//! for folders a standard user can write to. Each call is slow enough to keep off the UI thread.
+//! (modules and hosted services) and scheduled tasks with their "user-writable" flag. Each call is slow enough to keep off the UI thread.
 
 use serde::Serialize;
+use vigil_sys::folders::user_writable;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -77,30 +77,6 @@ fn argument_paths(arguments: &str) -> Vec<String> {
             bytes.len() > 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\'
         })
         .collect()
-}
-
-/// A path inside a folder a standard user can write to (the profiles, ProgramData, the user's temp),
-/// and outside the Windows and Program Files folders. The folders come from Windows' known-folder
-/// calls, never from environment variables, which the user's own environment can change.
-pub fn user_writable(path: &str) -> bool {
-    use std::path::PathBuf;
-    use vigil_sys::paths;
-    let low = path.to_lowercase();
-    let under = |dir: Option<PathBuf>| {
-        dir.map(|d| d.to_string_lossy().trim_end_matches('\\').to_lowercase())
-            .filter(|d| !d.is_empty())
-            .is_some_and(|d| low.starts_with(&format!("{d}\\")))
-    };
-    let windows = paths::windows_dir();
-    // Every profile (C:\Users), not only this account's.
-    let users = paths::profile()
-        .and_then(|p| p.parent().map(PathBuf::from))
-        .or_else(|| windows.ancestors().last().map(|root| root.join("Users")));
-    let temp = paths::local_app_data().map(|local| local.join("Temp"));
-    (under(paths::profile()) || under(Some(paths::program_data())) || under(temp) || under(users))
-        && !under(Some(windows))
-        && !under(Some(paths::program_files()))
-        && !under(Some(paths::program_files_x86()))
 }
 
 // ------------------------------------------------------------------------------------ startup signatures
@@ -200,26 +176,7 @@ pub fn startup_signatures(paths: Vec<String>) -> std::collections::HashMap<Strin
 
 #[cfg(test)]
 mod tests {
-    use super::{argument_paths, task_writable, user_writable};
-
-    #[test]
-    fn writable_folders_are_flagged() {
-        let profile = vigil_sys::paths::profile().expect("profile").display().to_string();
-        let root = vigil_sys::paths::windows_dir().display().to_string();
-        let program_files = vigil_sys::paths::program_files().display().to_string();
-        let program_data = vigil_sys::paths::program_data().display().to_string();
-        assert!(user_writable(&format!(r"{profile}\AppData\Local\Temp\x.dll")));
-        assert!(user_writable(&format!(r"{program_data}\Vendor\x.dll")));
-        assert!(!user_writable(&format!(r"{root}\System32\ntdll.dll")));
-        assert!(!user_writable(&format!(r"{program_files}\App\app.dll")));
-        // Another account's profile is writable by that user too.
-        let users = std::path::Path::new(&profile)
-            .parent()
-            .expect("users")
-            .display()
-            .to_string();
-        assert!(user_writable(&format!(r"{users}\jdoe\AppData\Roaming\x.exe")));
-    }
+    use super::{argument_paths, task_writable};
 
     #[test]
     fn tasks_that_run_files_from_writable_folders_are_flagged() {
