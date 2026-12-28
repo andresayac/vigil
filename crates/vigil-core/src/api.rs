@@ -7,8 +7,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use vigil_i18n::tr;
 use vigil_maint::storage::{self, CleanupTarget, SpaceScan, Volume};
 
 use crate::planner;
@@ -21,7 +22,7 @@ use crate::state::{AppState, Inner, Pending};
 pub const SIGNATURE_CACHE: &str = "signature-cache.json";
 
 /// What a scan offers before the AI review: the items that would be sent and where they go.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewOffer {
     pub pending: usize,
@@ -52,7 +53,7 @@ pub fn scan_collect(
     let settings = {
         let mut inner = st.lock();
         if inner.pending.is_some() {
-            return Err("A scan is already waiting for the AI review decision.".into());
+            return Err(tr!("A scan is already waiting for the AI review decision."));
         }
         inner.settings.days = days.clamp(1, 365);
         inner.settings.virustotal = virustotal;
@@ -154,7 +155,7 @@ pub fn scan_finish(
 ) -> Result<Value, String> {
     let (mut pending, redact) = {
         let mut inner = st.lock();
-        let pending = inner.pending.take().ok_or("There is no scan to finish.")?;
+        let pending = inner.pending.take().ok_or(tr!("There is no scan to finish."))?;
         (pending, inner.settings.ai.redact)
     };
     let review = review
@@ -167,10 +168,7 @@ pub fn scan_finish(
         };
     let reason = match (&pending.provider, review) {
         (Some(provider), true) if pending.pending > 0 => {
-            progress(&format!(
-                "Sending {} items to {}",
-                pending.pending, provider.destination
-            ));
+            progress(&tr!("Sending {0} items to {1}", pending.pending, provider.destination));
             let sent = pending
                 .base
                 .with_file_name(format!("{}-sent-to-ai.json", file_name(&pending.base)));
@@ -200,7 +198,7 @@ pub fn scan_finish(
     let path = match vigil_scan::pipeline::save_report(&pending.analysis, &pending.base, false) {
         Ok((json, _)) => Some(json),
         Err(error) => {
-            progress(&format!("The scan finished but could not be saved: {error}"));
+            progress(&tr!("The scan finished but could not be saved: {0}", error));
             None
         }
     };
@@ -208,7 +206,7 @@ pub fn scan_finish(
     st.lock()
         .analysis_json
         .clone()
-        .ok_or_else(|| "The report could not be read back.".into())
+        .ok_or_else(|| tr!("The report could not be read back."))
 }
 
 /// Stops a scan that collects (between collectors).
@@ -256,16 +254,24 @@ pub fn ignored_list(st: &AppState) -> Vec<String> {
     ignored_ids(&st.lock())
 }
 
-/// Ignores (or stops ignoring) a finding of the loaded report; Vigil's own file only.
-pub fn ignored_set(st: &AppState, item_id: &str, value: bool) -> Result<Vec<String>, String> {
+/// Ignores (or stops ignoring) findings of the loaded report, one or a whole group; it changes only
+/// Vigil's own file. A finding the loaded report does not have is skipped; an error when none is there.
+pub fn ignored_set(st: &AppState, item_ids: &[String], value: bool) -> Result<Vec<String>, String> {
     let mut inner = st.lock();
-    let item = requests::find_item(inner.analysis_json.as_ref(), item_id)
-        .cloned()
-        .ok_or("Unknown finding.")?;
-    let text = |key: &str| item.get(key).and_then(Value::as_str).unwrap_or("").to_string();
-    inner
-        .ignored
-        .set(item_key(&item), &text("title"), &text("kind"), value)?;
+    let mut found = false;
+    for item_id in item_ids {
+        let Some(item) = requests::find_item(inner.analysis_json.as_ref(), item_id).cloned() else {
+            continue;
+        };
+        found = true;
+        let text = |key: &str| item.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+        inner
+            .ignored
+            .set(item_key(&item), &text("title"), &text("kind"), value)?;
+    }
+    if !found {
+        return Err(tr!("Unknown finding."));
+    }
     Ok(ignored_ids(&inner))
 }
 
@@ -293,7 +299,7 @@ pub fn cleanup_measure(st: &AppState, progress: &dyn Fn(&str)) -> Vec<CleanupTar
 pub fn space_scan(st: &AppState, root: &str, progress: &dyn Fn(&str)) -> Result<SpaceScan, String> {
     let path = PathBuf::from(root);
     if !path.is_absolute() || !path.is_dir() {
-        return Err("Choose a drive or a folder that exists.".into());
+        return Err(tr!("Choose a drive or a folder that exists."));
     }
     let cancel = st.space_cancel.clone();
     cancel.store(false, Ordering::Relaxed);
@@ -307,7 +313,7 @@ pub fn space_cancel(st: &AppState) {
 }
 
 /// The logical processors of this computer and the ones a process may use now (read-only).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Affinity {
     pub processors: Vec<vigil_sys::cpusets::LogicalProcessor>,
     pub allowed: Vec<u32>,
@@ -375,7 +381,7 @@ pub fn settings_set(
     Ok((inner.settings.view(stored), language))
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct AiStatus {
     pub provider: String,
     pub destination: Option<String>,
@@ -404,7 +410,7 @@ pub fn ai_status(st: &AppState) -> AiStatus {
 }
 
 /// One AI provider for Settings.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiProviderView {
     pub id: &'static str,
@@ -425,7 +431,10 @@ pub struct AiProviderView {
 pub fn ai_providers(st: &AppState) -> Vec<AiProviderView> {
     let config = st.lock().settings.ai.config();
     let keys = |id: &str| secrets::lookup(&*st.secrets, id);
-    let probe = vigil_scan::ai::SystemProbe { keys: &keys };
+    let probe = vigil_scan::ai::SystemProbe {
+        keys: &keys,
+        signer: &crate::signatures::valid_signer,
+    };
     vigil_scan::ai::statuses(&config, &probe)
         .into_iter()
         .map(|status| AiProviderView {
@@ -451,10 +460,8 @@ pub fn ai_models(st: &AppState, provider: &str, endpoint: &str) -> Result<Vec<St
 }
 
 /// A service with whether Vigil refuses to change it.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct ServiceView {
-    #[serde(flatten)]
     pub service: vigil_sys::services::Service,
     pub protected: bool,
 }
@@ -490,16 +497,14 @@ pub fn process_icons(paths: Vec<String>) -> HashMap<String, String> {
 /// none). The path comes from the watch's own state and is checked first: the right name, directly
 /// in this copy's scans folder or the user's, a plain file in a plain folder.
 pub fn open_auto_report(st: &AppState, watcher: &crate::watch::Watcher) -> Result<Option<Value>, String> {
-    let report = watcher.store.load().auto_scan.report;
+    let report = watcher.store.current().auto_scan.report.clone();
     if report.is_empty() {
         return Ok(None);
     }
     let path = PathBuf::from(report);
     let own = st.scans_dir();
     let mut folders = vec![own.clone()];
-    if let Some(local) = vigil_sys::paths::local_app_data() {
-        folders.push(local.join("Vigil").join("scans"));
-    }
+    folders.extend(vigil_sys::paths::vigil_local().map(|local| local.join("scans")));
     crate::autoscan::check_report_path(&path, &folders)?;
     // An elevated copy reads a report the standard-user tray copy wrote in a folder any program of
     // this user can write to: it may look, but nothing is planned from it (a planted report could

@@ -67,8 +67,12 @@ impl Runner for SystemRunner {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .creation_flags(CREATE_NO_WINDOW);
-        if let Some(env) = env {
-            command.env_clear().envs(env);
+        match env {
+            // A complete environment, already built from the child environment (`ps_command`).
+            Some(env) => {
+                command.env_clear().envs(env);
+            }
+            None => vigil_sys::paths::apply_child_env(&mut command),
         }
         let mut child = command
             .spawn()
@@ -184,15 +188,6 @@ fn run_with_env(args: &[String], timeout_secs: u64, env: Option<&BTreeMap<String
     }
 }
 
-/// Runs a tool with the real runner, whatever a test installed (data-folder lock-down, signatures).
-pub(crate) fn run_system(
-    args: &[String],
-    timeout_secs: u64,
-    env: Option<&BTreeMap<String, String>>,
-) -> Result<ToolResult> {
-    SystemRunner.run(args, Duration::from_secs(timeout_secs), env)
-}
-
 /// The Windows folder. From Windows (`GetSystemWindowsDirectoryW`), not `%SystemRoot%`, which a user's environment can override.
 pub fn windir() -> PathBuf {
     vigil_sys::paths::windows_dir()
@@ -223,7 +218,11 @@ pub fn powershell_path() -> String {
 
 /// The arguments and environment of a PowerShell snippet. Values become `$env:PC_<NAME>`.
 pub(crate) fn ps_command(script: &str, values: &[(&str, &str)]) -> (Vec<String>, BTreeMap<String, String>) {
-    let mut env: BTreeMap<String, String> = std::env::vars()
+    // The child environment: elevated, only what Windows reports (never the user's own
+    // environment, which could load a profiler DLL into PowerShell); otherwise Vigil's own minus
+    // the loader variables. Then Windows' module folder and Vigil's `PC_*` values.
+    let mut env: BTreeMap<String, String> = vigil_sys::paths::child_env()
+        .into_iter()
         .filter(|(key, _)| !key.to_uppercase().starts_with("PC_"))
         .collect();
     // Windows' own module folder and folders, whatever the user's environment says: a module in
@@ -271,7 +270,7 @@ pub(crate) fn ps_ok(script: &str, what: &str, timeout_secs: u64, values: &[(&str
         } else {
             line
         };
-        return Err(ActionError::new(format!("{what} failed: {detail}")));
+        return Err(ActionError::new(tr!("{0} failed: {1}", what, detail)));
     }
     Ok(result.out.trim().to_string())
 }
@@ -303,7 +302,9 @@ pub(crate) fn basename(path: &str) -> &str {
 /// Starts a program and returns at once (uninstallers, Explorer, consoles).
 pub(crate) fn launch(program: &str, args: &[&str]) -> Result<()> {
     const DETACHED: u32 = 0x0000_0008 | 0x0000_0200; // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
-    Command::new(program)
+    let mut command = Command::new(program);
+    vigil_sys::paths::apply_child_env(&mut command);
+    command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -324,6 +325,7 @@ pub(crate) fn launch(program: &str, args: &[&str]) -> Result<()> {
 pub(crate) fn launch_raw(program: &str, raw_args: &str) -> Result<()> {
     const DETACHED: u32 = 0x0000_0008 | 0x0000_0200;
     let mut command = Command::new(program);
+    vigil_sys::paths::apply_child_env(&mut command);
     if !raw_args.trim().is_empty() {
         command.raw_arg(raw_args.trim());
     }

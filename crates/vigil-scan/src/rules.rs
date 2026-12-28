@@ -600,43 +600,17 @@ fn looks_random(stem: &str) -> bool {
 
 // --------------------------------------------------------------------------- signatures
 
-/// Microsoft signers that identify its own software (not certified third-party drivers).
-const MICROSOFT_SIGNERS: &[&str] = &[
-    "microsoft windows",
-    "microsoft corporation",
-    "microsoft windows publisher",
-    "microsoft windows kits publisher",
-    ".net",
-    "microsoft windows early launch anti-malware publisher",
-    "microsoft windows tcb publisher",
-    "microsoft windows software compatibility publisher",
-    "microsoft azure code sign",
-    "microsoft dynamic code publisher",
-];
-/// Microsoft signature on THIRD-PARTY code: it does not mean Microsoft is the author.
-const THIRD_PARTY_ATTESTATION: &[&str] = &[
-    "microsoft windows hardware compatibility publisher",
-    "microsoft windows third party component",
-    "microsoft 3rd party application component",
-];
-
 /// Valid Microsoft signature on its own software.
 pub fn is_microsoft_signed(info: Option<&Map<String, Value>>) -> bool {
-    let Some(info) = info.filter(|i| !i.is_empty()) else {
-        return false;
-    };
-    if info.at("sig_status").as_str() != Some("Valid") {
-        return false;
-    }
-    if truthy(info.at("os_binary")) {
-        return true;
-    }
-    let signer = lower(&text(info.at("signer")));
-    let issuer = lower(&text(info.at("issuer")));
-    if THIRD_PARTY_ATTESTATION.contains(&signer.as_str()) {
-        return false;
-    }
-    MICROSOFT_SIGNERS.contains(&signer.as_str()) && issuer.starts_with("microsoft")
+    info.is_some_and(|info| {
+        let get = |key: &str| text(info.at(key));
+        vigil_sys::signature::is_microsoft(
+            &get("sig_status"),
+            truthy(info.at("os_binary")),
+            &get("signer"),
+            &get("issuer"),
+        )
+    })
 }
 
 /// `info.get("exists") is True`.

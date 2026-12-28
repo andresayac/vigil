@@ -197,10 +197,7 @@ impl Render for Palette {
             for &index in &group.hits {
                 let entry = &self.entries[index];
                 let selected = row == self.selected;
-                let glyph = match &entry.target {
-                    Target::Page(key) => icons::page(key),
-                    _ => icons::page(entry.kind.page()),
-                };
+                let glyph = crate::nav::glyph(entry.target.page);
                 let this_row = row;
                 let pick = weak.clone();
                 list = list.child(

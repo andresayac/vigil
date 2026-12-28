@@ -4,10 +4,11 @@
 
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use vigil_i18n::tr;
-use vigil_sys::firewall::{Firewall, FirewallProfile, FirewallRule, Folders, REMOTE_ACCESS_PORTS, Summary};
+use vigil_sys::firewall::{Firewall, FirewallProfile, FirewallRule, REMOTE_ACCESS_PORTS, Summary};
+use vigil_sys::folders::Folders;
 
 use crate::planner::{SpecExt, spec};
 use crate::requests::{Context, Plan};
@@ -15,8 +16,9 @@ use crate::requests::{Context, Plan};
 /// A few thousand rules read in well under a second; this only bounds a stuck firewall service.
 const READ_TIMEOUT: Duration = Duration::from_secs(20);
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[serde(bound(deserialize = "'de: 'static"))]
 pub struct FirewallView {
     pub profiles: Vec<FirewallProfile>,
     pub rules: Vec<FirewallRule>,
@@ -74,7 +76,7 @@ fn target_text(rule: &FirewallRule) -> String {
 fn enable_warnings(rule: &FirewallRule) -> Vec<String> {
     let mut on = rule.clone();
     on.enabled = true;
-    vigil_sys::firewall::flags_for(&on, &Folders::from_env())
+    vigil_sys::firewall::flags_for(&on, &Folders::live())
         .iter()
         .filter_map(|flag| match flag.code {
             "open_public" => Some(tr!(

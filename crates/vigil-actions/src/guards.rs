@@ -4,13 +4,16 @@ use crate::cmdline::{in_dir, is_abs, normalize_path, split_command};
 use crate::error::{Result, fail};
 use crate::params::text_of;
 use crate::runner::windir;
-use crate::signature::{is_microsoft_signed, signature_info};
+use crate::signature::verify_signature;
 use serde_json::{Map, Value};
 use vigil_i18n::tr;
 
-/// Where Vigil itself runs from.
+/// Where Vigil itself runs from, and its administrators-only data folder (journal, quarantine).
+/// The folder in the user's own profile is not here: any program of the user can write there, and
+/// a guard over it would shelter what it plants.
 fn own_locations() -> Vec<String> {
-    let mut out = Vec::new();
+    let data = vigil_sys::paths::vigil_data();
+    let mut out = vec![data.to_string_lossy().into_owned()];
     if let Ok(exe) = std::env::current_exe() {
         if let Some(folder) = exe.parent() {
             out.push(folder.to_string_lossy().into_owned());
@@ -44,7 +47,7 @@ pub fn guard_file(path: &str, check_signature: bool) -> Result<()> {
     if own_locations().iter().any(|own| !own.is_empty() && in_dir(path, own)) {
         return fail(tr!("this file belongs to Vigil"));
     }
-    if check_signature && is_microsoft_signed(signature_info(path).as_ref()) {
+    if check_signature && verify_signature(path).is_microsoft() {
         return fail(tr!("the file is signed by Microsoft; it is a Windows component"));
     }
     Ok(())
@@ -140,11 +143,7 @@ pub fn guard_service(name: &str, values: &Map<String, Value>) -> Result<()> {
     // For services hosted in svchost what runs is the DLL, not svchost itself.
     let target = if dll.is_empty() { binary } else { dll };
     let windir = windir().to_string_lossy().into_owned();
-    if !target.is_empty()
-        && is_abs(&target)
-        && in_dir(&target, &windir)
-        && is_microsoft_signed(signature_info(&target).as_ref())
-    {
+    if !target.is_empty() && is_abs(&target) && in_dir(&target, &windir) && verify_signature(&target).is_microsoft() {
         return fail(tr!("\"{0}\" is a Windows service signed by Microsoft", name));
     }
     Ok(())

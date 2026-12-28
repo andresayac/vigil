@@ -6,8 +6,8 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
-use crate::fuzz::{Rng, check, check_text};
 use crate::model::Analysis;
+use vigil_testkit::fuzz::{Rng, check, check_text};
 
 const COMMAND_TOKENS: &[&str] = &[
     "\"",

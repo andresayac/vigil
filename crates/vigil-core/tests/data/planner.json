@@ -253,7 +253,7 @@
       "group": "contain",
       "destructive": true,
       "reversible": false,
-      "admin": true,
+      "admin": false,
       "warning": "",
       "steps": []
      },
@@ -294,7 +294,7 @@
     "group": "contain",
     "destructive": true,
     "reversible": false,
-    "admin": true,
+    "admin": false,
     "warning": "",
     "steps": []
    },
@@ -994,7 +994,7 @@
       "group": "contain",
       "destructive": true,
       "reversible": false,
-      "admin": true,
+      "admin": false,
       "warning": "",
       "steps": []
      },
@@ -1035,7 +1035,7 @@
     "group": "contain",
     "destructive": true,
     "reversible": false,
-    "admin": true,
+    "admin": false,
     "warning": "",
     "steps": []
    },

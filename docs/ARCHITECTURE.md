@@ -21,43 +21,65 @@ the window displays data and asks for things.
 Cargo.toml              workspace
 crates/
   vigil-i18n/           translations of the core's texts (English source in the code, catalogs in locales/)
-  vigil-sys/            live data: processes (NtQuerySystemInformation), PDH metrics, DXGI GPUs, connections,
-                        elevation, the process inspector (modules, hosted services), Windows services, startup
-                        entries, scheduled tasks (Task Scheduler COM), firewall rules (INetFwPolicy2),
-                        installed programs (the Uninstall keys), reliability and sign-in events (the Event Log
-                        API), local accounts, groups and sessions (NetApi32, Remote Desktop Services),
-                        the security posture (registry, WMI, the TPM API), Microsoft Defender (WMI),
-                        registry hooks, certificate stores, network configuration, BITS (COM), service
-                        permissions, the vulnerable driver blocklist, Windows Update history, startup
-                        impact, power and battery, restore points, the watch's event-log reader
-  vigil-scan/           read-only scan: PowerShell collectors (embedded), rules, analysis, posture, reports
+  vigil-sys/            the one reader of Windows, for the pages and the scan alike (read-only): processes
+                        (NtQuerySystemInformation), PDH metrics, DXGI GPUs, connections, elevation, the process
+                        inspector (modules, hosted services), Windows services, startup entries, scheduled
+                        tasks (Task Scheduler COM), firewall rules (INetFwPolicy2), installed programs (the
+                        Uninstall keys), packaged apps, file signatures and version information, reliability
+                        and sign-in events (the Event Log API), local accounts, groups and sessions (NetApi32,
+                        Remote Desktop Services), the security posture (registry, WMI, the TPM API), Microsoft
+                        Defender (WMI), Windows, shares and WMI subscriptions (`system.rs`), registry hooks,
+                        certificate stores, network configuration, BITS (COM), service permissions, the
+                        vulnerable driver blocklist, Windows Update history, startup impact, power and battery,
+                        restore points, the watch's event-log reader. Shared pieces: `paths.rs` (where Windows
+                        and Vigil keep things), `folders.rs` (which folders any program can write to),
+                        `worker.rs` (work with a time limit, COM), `wmi.rs`
+  vigil-scan/           read-only scan: collection (`collect/`: vigil-sys' readers, the registry and the disk, and
+                        one embedded PowerShell script for the event logs), rules, analysis, posture, reports
                         (JSON, HTML) and export (CSV, SARIF), the signature cache, the AI agent (the OpenAI-
                         and Anthropic-compatible API standards, local CLI agents, the tool-calling loop),
                         anonymization, VirusTotal, the release check, and one module per source: browser
                         extensions and policies (`browsers.rs`), hooks, secrets, COM, remote access agents,
                         shell extensions, certificates, AMSI, network, BITS, hidden services and tasks,
                         vulnerable drivers
-  vigil-actions/        action engine: guards, journal, quarantine, undo, tool runner, tuning actions
-  vigil-maint/          volumes, junk cleanup, space analyzer, duplicate files, the Recycle Bin (IFileOperation,
-                        never a permanent delete), hardware, tuning state, insights
-  vigil-core/           the service layer: app state, planner, request validation, native confirmation,
-                        the action path (`service::run_action`), the window's reads and scan flow (`api.rs`),
-                        settings and secrets, the background watch, its notifications and automatic scans
-                        (`autoscan.rs`), the AI investigation, the MCP tool registry and server
-                        (`vigil mcp`), export, duplicates, restore points, the update check
-                        (`version_check.rs`), the display sanitizer (`display.rs`), and the read-only command
-                        lines (`vigil scan`, `list`, `ports`, `services`, `programs`, `reliability`, `export`)
-  vigil-app/            vigil.exe: the window (src/shell.rs, src/pages, src/ui, src/theme.rs), the live
-                        sampler, the tray and single-instance pieces (src/platform.rs), the dialogs, the
-                        Ctrl+K palette (src/search.rs, src/palette.rs), the welcome (src/welcome.rs), the
-                        catalogs (locales/) and the demo data (data/demo.json)
-installer/              vigil.nsi (the per-machine installer, NSIS), build-setup.ps1, test-installer.ps1
+  vigil-actions/        every change to the system: the engine (guards, journal, quarantine, undo, tool runner) and
+                        the operations, one `OPS` table per module (`ops/`, `storage/` for cleanup, duplicates
+                        and the Recycle Bin, accounts, firewall, defender, tuning, autostart…)
+  vigil-maint/          what the maintenance pages show, read-only: volumes, cleanup targets and what they hold,
+                        the space analyzer, duplicate files, hardware, tuning state, insights
+  vigil-core/           the service layer: app state, planner, request validation (`requests/`), native
+                        confirmation, the action path (`service::run_action`), the window's reads and scan flow
+                        (`api.rs`), settings and secrets, the background watch (`watch/`), its notifications and
+                        automatic scans (`autoscan.rs`), the AI investigation, the Assistant, the MCP tool
+                        registry and server (`mcp/`, `vigil mcp`), export, duplicates, restore points, the
+                        update check (`version_check.rs`), the display sanitizer (`display.rs`), and the
+                        read-only command lines (`vigil scan`, `list`, `ports`, `services`, `programs`,
+                        `reliability`, `export`)
+  vigil-app/            vigil.exe: the window (src/nav.rs, src/shell, src/pages, src/settings_ui, src/ui,
+                        src/theme.rs), the live sampler, the tray and single-instance pieces (src/platform.rs),
+                        the dialogs, the Ctrl+K palette (src/search.rs, src/palette.rs), the welcome
+                        (src/welcome.rs), the catalogs (locales/) and the demo data (data/demo.json)
+  vigil-testkit/        for tests only: random and damaged input, temporary trees and profiles
+installer/              vigil.nsi (the per-machine installer, NSIS), build-setup.ps1, test-installer.ps1,
+                        smoke-window.ps1 (every page and dialog of the window)
 ```
+
+## One reader for each thing
+
+What a page shows and what the scan judges come from the same code, so they never disagree:
+
+- A page reads through `vigil-core`, which asks `vigil-sys`. The scan's collectors (`vigil-scan/src/collect/live.rs`,
+  `system.rs`) ask the same functions and only change the shape: they write the keys and words that saved reports
+  already use.
+- Folders come from `vigil_sys::paths`; whether any program can write to one, from `vigil_sys::folders`.
+- A list that several places need is written once: the sections and pages (`nav.rs`), the operations (`OPS`), the
+  scan's jobs (`collect.rs`), the languages. Tests compare the copies that cannot be avoided (the smoke test's
+  pages, the README, the demo's data) with the original.
 
 ## Security model
 
 - The window displays data and asks for things; it never decides. It sends a typed `Request`
-  (`vigil-core/src/requests.rs`), which rebuilds the action from the core's own state (the loaded report, the live
+  (`vigil-core/src/requests/`), which rebuilds the action from the core's own state (the loaded report, the live
   process list, the targets it measured) and validates every value. `vigil-app` does not even depend on the action
   engine; a test checks that no file other than `actions.rs` hands anything to the action path.
 - Every change is confirmed in a **native** Windows task dialog shown by the core (`confirm.rs`), owned by the main
@@ -73,7 +95,7 @@ installer/              vigil.nsi (the per-machine installer, NSIS), build-setup
   nothing in the window interprets markup or follows links. `display.rs` shows bidirectional and invisible
   characters visibly (`⟨U+202E⟩`), in the window and in every confirmation, so a name cannot disguise itself. URLs,
   consoles and tools the window may open are allowlisted in the core.
-- The background watch (`vigil-core/src/watch.rs`) only reads. Once a minute it compares a fingerprint of startup
+- The background watch (`vigil-core/src/watch/`) only reads. Once a minute it compares a fingerprint of startup
   entries, services, scheduled tasks, drivers, registry hooks, certificates, DNS and proxies, security switches and
   remote-access ports (plus BITS jobs every five minutes and new events from a few Windows logs) with the last one
   saved in
@@ -101,7 +123,9 @@ installer/              vigil.nsi (the per-machine installer, NSIS), build-setup
   - DLLs from System32 only: the C runtime is linked statically (`.cargo/config.toml`), the PE's
     `DependentLoadFlags` is `LOAD_LIBRARY_SEARCH_SYSTEM32` (`/DEPENDENTLOADFLAG:0x800`, `vigil-app/build.rs`), and
     `main()` calls `SetDefaultDllDirectories` with the same flag before anything else.
-  - The PowerShell collectors through standard input, with `PSModulePath` limited to Windows' own modules.
+  - The scan's PowerShell script through standard input, with `PSModulePath` limited to Windows' own modules. Its
+    own activity is left out of the findings only by the exact hash of its command line and text, so a program that
+    imitates it is reported.
   - Folders from `SHGetKnownFolderPath`, not from environment variables.
   - The data folder owned by Administrators and closed to everyone but Administrators and SYSTEM. It is created
     in one step with that security descriptor (`CreateDirectoryW`; the installer does the same). One that someone
@@ -131,6 +155,9 @@ installer/              vigil.nsi (the per-machine installer, NSIS), build-setup
   investigation; the loop has limits on steps, calls, bytes and time, and can be cancelled; the final answer is
   validated (`investigate::validate`); the consent dialog is native; nothing a model returns can reach
   `vigil_actions::execute()`.
+- **Signatures.** `vigil_sys::signature` asks Windows (`WTGetSignatureInfo`, the function behind
+  `Get-AuthenticodeSignature`, then `WinVerifyTrust`): the catalogs that sign Windows' own files, then the file itself.
+  The scan, the guards, the pages and the watch share it, and one rule of what counts as signed by Microsoft.
 - **Signature cache.** Only an elevated scan keeps one, in `%ProgramData%\Vigil`; an entry is reused only while the
   file's content hash, size, time and file ID match, for at most 7 days on the same Windows build.
 - **Network.** Besides the AI provider the user chose (after consent), the only call is the optional daily check for
@@ -144,11 +171,17 @@ installer/              vigil.nsi (the per-machine installer, NSIS), build-setup
 
 ## The window
 
-- `shell.rs` is the NavigationView (sections, the rights, More, Settings) and the content layer; each page is an
-  entity in `src/pages` that reads through `data.rs` (the core, or `data/demo.json` with `--demo`) on the
-  background executor and redraws when its data or the shared `Report` changes (`app.rs`: the loaded report, the
-  scan in progress, the watch's state, navigation between pages).
-- Live pages (Overview, Processes, Performance, Optimize, System) take their numbers from one sampler thread
+- `nav.rs` lists the sections and their pages once: key, icon, what each reads from the live sampler, the words that
+  find it in the palette, and how it is built. The pane, the tabs, the palette, `--page`, the notifications, the
+  README check and the smoke test all go by it.
+- `shell/` is the window's content: the NavigationView (`pane.rs`), the title, tabs and status bar (`frame.rs`), the
+  palette's side (`find.rs`) and opening and exporting reports (`reports.rs`). It builds a page the first time it opens
+  and keeps it: a page (`pages::Page`) is told when it opens, with what to show first (`app::Focus`), and when it
+  closes.
+- Each page in `src/pages` reads through `data.rs` (the core, or `data/demo.json` with `--demo`) on the background
+  executor and redraws when its data or the shared state it shows changes (`app.rs`: `Report`, the loaded report;
+  `Scan`, the scan in progress; `Background`, the watch and Defender's scans).
+- Live pages (Home, Processes, Performance, Optimize) take their numbers from one sampler thread
   (`live.rs`) that runs only while such a page is open and the window is visible.
 - Requests run on their own thread (`actions.rs`) so the confirmation's modal loop never blocks the window; scans,
   the space analysis and the AI investigation report progress through channels.

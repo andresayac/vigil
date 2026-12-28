@@ -8,12 +8,13 @@
 
 mod error;
 #[cfg(test)]
-mod fuzz;
-#[cfg(test)]
 mod fuzz_tests;
 mod nt;
 pub mod paths;
 mod util;
+mod version;
+pub mod wmi;
+mod worker;
 mod xml;
 
 pub mod accounts;
@@ -25,13 +26,16 @@ pub mod cpusets;
 pub mod defender;
 pub mod drvblock;
 pub mod elevation;
+pub mod files;
 pub mod firewall;
+pub mod folders;
 pub mod hooks;
 pub mod inspect;
 pub mod location;
 pub mod metrics;
 pub mod net;
 pub mod netcfg;
+pub mod packages;
 pub mod posture;
 pub mod power;
 pub mod process;
@@ -39,9 +43,12 @@ pub mod programs;
 pub mod reliability;
 pub mod restore;
 pub mod services;
+pub mod signature;
 pub mod signins;
+pub mod size;
 pub mod startup;
 pub mod svcsec;
+pub mod system;
 pub mod tasks;
 pub mod updates;
 pub mod watchlog;

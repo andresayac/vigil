@@ -3,15 +3,16 @@
 //! each service for configuration queries only. Changes go through the action engine.
 
 use std::ffi::c_void;
+use vigil_i18n::tr;
 
 use serde::Serialize;
 use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_MORE_DATA};
-use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::System::Services::{
-    CloseServiceHandle, ENUM_SERVICE_STATUS_PROCESSW, EnumServicesStatusExW, OpenSCManagerW, OpenServiceW,
-    QUERY_SERVICE_CONFIGW, QueryServiceConfig2W, QueryServiceConfigW, SC_ENUM_PROCESS_INFO, SC_HANDLE,
+    CloseServiceHandle, ENUM_SERVICE_STATUS_PROCESSW, ENUM_SERVICE_TYPE, EnumServicesStatusExW, OpenSCManagerW,
+    OpenServiceW, QUERY_SERVICE_CONFIGW, QueryServiceConfig2W, QueryServiceConfigW, SC_ENUM_PROCESS_INFO, SC_HANDLE,
     SC_MANAGER_ENUMERATE_SERVICE, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, SERVICE_CONFIG_DESCRIPTION,
-    SERVICE_DELAYED_AUTO_START_INFO, SERVICE_DESCRIPTIONW, SERVICE_QUERY_CONFIG, SERVICE_STATE_ALL, SERVICE_WIN32,
+    SERVICE_DELAYED_AUTO_START_INFO, SERVICE_DESCRIPTIONW, SERVICE_DRIVER, SERVICE_QUERY_CONFIG, SERVICE_STATE_ALL,
+    SERVICE_WIN32,
 };
 use windows::core::{HSTRING, PCWSTR, PWSTR};
 
@@ -89,22 +90,9 @@ unsafe fn wide_text(ptr: PWSTR) -> String {
 }
 
 fn expand(text: &str) -> String {
-    if !text.contains('%') {
-        return text.to_string();
-    }
-    let source = HSTRING::from(text);
-    // SAFETY: a size query (no buffer).
-    let needed = unsafe { ExpandEnvironmentStringsW(&source, None) };
-    if needed == 0 {
-        return text.to_string();
-    }
-    let mut buffer = vec![0u16; needed as usize];
-    // SAFETY: the buffer has the size the first call asked for.
-    let written = unsafe { ExpandEnvironmentStringsW(&source, Some(&mut buffer)) };
-    if written == 0 || written as usize > buffer.len() {
-        return text.to_string();
-    }
-    crate::util::from_wide(&buffer)
+    // Expanded with Windows' own folders, never the process environment (which the user's own
+    // environment, HKCU\Environment, can change): see `paths::known_variables`.
+    crate::paths::expand_known(text).0
 }
 
 /// The executable of a service command line: the quoted part, or everything up to `.exe`.
@@ -120,13 +108,20 @@ pub fn executable_of(path: &str) -> String {
     }
 }
 
-/// The DLL a svchost-hosted service loads, from its registry key.
-fn service_dll(name: &str) -> String {
-    let dll = crate::util::hklm_string(
-        &format!(r"SYSTEM\CurrentControlSet\Services\{name}\Parameters"),
-        "ServiceDll",
-    );
-    if dll.is_empty() { dll } else { expand(&dll) }
+/// The DLL a shared host loads for a service (`Parameters\ServiceDll`, or `ServiceDll` in the
+/// service's own key, where svchost looks too); "" for a service whose program is its own.
+fn service_dll(name: &str, kind: u32, path: &str) -> String {
+    // Since Windows splits svchost's groups, its services also say they run in their own process.
+    if kind & SHARE_PROCESS == 0 && !path.to_ascii_lowercase().contains("svchost") {
+        return String::new();
+    }
+    let key = format!(r"SYSTEM\CurrentControlSet\Services\{name}");
+    let dll = crate::util::hklm_string(&format!(r"{key}\Parameters"), "ServiceDll");
+    if dll.is_empty() {
+        crate::util::hklm_string(&key, "ServiceDll")
+    } else {
+        dll
+    }
 }
 
 /// The svchost group of a binary path (`...\svchost.exe -k netsvcs -p` -> `netsvcs`).
@@ -228,16 +223,13 @@ type Enumerated = (String, String, u32, u32, u32);
 fn open_manager() -> Result<Handle, SysError> {
     // SAFETY: plain call; the handle is owned by `Handle`.
     let manager = unsafe { OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_ENUMERATE_SERVICE) };
-    manager.map(Handle).map_err(|e| {
-        SysError::new(
-            format!("the service list could not be read ({})", e.message()),
-            e.code().0,
-        )
-    })
+    manager
+        .map(Handle)
+        .map_err(|e| SysError::new(tr!("the service list could not be read ({0})", e.message()), e.code().0))
 }
 
-/// Every Win32 service the Service Control Manager lists, with its state.
-fn enumerate(manager: &Handle) -> Result<Vec<Enumerated>, SysError> {
+/// Every service of a kind the Service Control Manager lists, with its state.
+fn enumerate(manager: &Handle, kind: ENUM_SERVICE_TYPE) -> Result<Vec<Enumerated>, SysError> {
     let mut needed = 0u32;
     let mut count = 0u32;
     let mut buffer: Vec<u64> = vec![0; 256 * 1024 / 8];
@@ -249,7 +241,7 @@ fn enumerate(manager: &Handle) -> Result<Vec<Enumerated>, SysError> {
             EnumServicesStatusExW(
                 manager.0,
                 SC_ENUM_PROCESS_INFO,
-                SERVICE_WIN32,
+                kind,
                 SERVICE_STATE_ALL,
                 Some(std::slice::from_raw_parts_mut(buffer.as_mut_ptr().cast::<u8>(), bytes)),
                 &mut needed,
@@ -268,7 +260,7 @@ fn enumerate(manager: &Handle) -> Result<Vec<Enumerated>, SysError> {
             }
             Err(error) => {
                 return Err(SysError::new(
-                    format!("the service list could not be read ({})", error.message()),
+                    tr!("the service list could not be read ({0})", error.message()),
                     error.code().0,
                 ));
             }
@@ -304,7 +296,7 @@ pub const USER_SERVICE_INSTANCE: u32 = 0x80;
 pub fn list() -> Result<Vec<Service>, SysError> {
     let manager = open_manager()?;
     let mut out = Vec::new();
-    for (name, display_name, state, pid, listed_type) in enumerate(&manager)? {
+    for (name, display_name, state, pid, listed_type) in enumerate(&manager, SERVICE_WIN32)? {
         let (start_type, path, account, kind, description) = match config(manager.0, &name, true) {
             Some((start, delayed, path, account, kind, description)) => {
                 (start_name(start, delayed), path, account, kind, description)
@@ -313,11 +305,7 @@ pub fn list() -> Result<Vec<Service>, SysError> {
             None => ("", String::new(), String::new(), listed_type, String::new()),
         };
         let service_type = if kind & SHARE_PROCESS != 0 { "share" } else { "own" };
-        let dll = if service_type == "share" {
-            service_dll(&name)
-        } else {
-            String::new()
-        };
+        let dll = service_dll(&name, kind, &path);
         out.push(Service {
             group: svchost_group(&path),
             executable: executable_of(&path),
@@ -334,6 +322,50 @@ pub fn list() -> Result<Vec<Service>, SysError> {
         });
     }
     out.sort_by_key(|s| s.display_name.to_lowercase());
+    Ok(out)
+}
+
+/// One device or file system driver.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Driver {
+    pub name: String,
+    pub display_name: String,
+    pub description: String,
+    /// The same words as [`Service::state`].
+    pub state: String,
+    /// The same words as [`Service::start_type`]; "" when its configuration could not be read.
+    pub start_type: String,
+    /// The driver's file as the service database names it (`\SystemRoot\System32\drivers\x.sys`),
+    /// or where Windows looks when it names none; "" when its configuration could not be read.
+    pub path: String,
+}
+
+/// Every device and file system driver, sorted by name.
+pub fn drivers() -> Result<Vec<Driver>, SysError> {
+    let manager = open_manager()?;
+    let mut out = Vec::new();
+    for (name, display_name, state, _, _) in enumerate(&manager, SERVICE_DRIVER)? {
+        let (start_type, path, description) = match config(manager.0, &name, true) {
+            Some((start, delayed, path, _, _, description)) => {
+                let path = if path.trim().is_empty() {
+                    format!(r"{}\drivers\{name}.sys", crate::paths::system_dir().display())
+                } else {
+                    path
+                };
+                (start_name(start, delayed), path, description)
+            }
+            None => ("", String::new(), String::new()),
+        };
+        out.push(Driver {
+            name,
+            display_name,
+            description,
+            state: state_name(state).to_string(),
+            start_type: start_type.to_string(),
+            path,
+        });
+    }
+    out.sort_by_key(|d| d.name.to_lowercase());
     Ok(out)
 }
 
@@ -357,16 +389,12 @@ pub struct ServiceConfig {
 pub fn list_light() -> Result<Vec<ServiceConfig>, SysError> {
     let manager = open_manager()?;
     let mut out = Vec::new();
-    for (name, display_name, _, _, listed_type) in enumerate(&manager)? {
+    for (name, display_name, _, _, listed_type) in enumerate(&manager, SERVICE_WIN32)? {
         let (start_type, path, kind) = match config(manager.0, &name, false) {
             Some((start, _, path, _, kind, _)) => (start_name(start, false), path, kind),
             None => ("", String::new(), listed_type),
         };
-        let dll = if kind & SHARE_PROCESS != 0 {
-            service_dll(&name)
-        } else {
-            String::new()
-        };
+        let dll = service_dll(&name, kind, &path);
         out.push(ServiceConfig {
             user_instance: (kind | listed_type) & USER_SERVICE_INSTANCE != 0,
             name,
@@ -409,6 +437,22 @@ mod tests {
         assert!(services.iter().all(|s| !s.name.is_empty()));
         assert!(services.iter().any(|s| s.state == "stopped"));
         assert!(services.iter().any(|s| s.start_type == "demand"));
+    }
+
+    #[test]
+    fn every_installation_lists_its_drivers() {
+        let drivers = drivers().expect("drivers");
+        assert!(drivers.len() > 50, "{} drivers", drivers.len());
+        let ntfs = drivers
+            .iter()
+            .find(|d| d.name.eq_ignore_ascii_case("Ntfs"))
+            .expect("Ntfs");
+        assert_eq!(ntfs.state, "running");
+        assert!(!ntfs.start_type.is_empty());
+        assert!(ntfs.path.to_ascii_lowercase().ends_with(r"\ntfs.sys"), "{}", ntfs.path);
+        // None is also listed as a service.
+        let services = list().expect("services");
+        assert!(!services.iter().any(|s| s.name.eq_ignore_ascii_case("Ntfs")));
     }
 
     #[test]

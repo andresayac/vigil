@@ -1,7 +1,6 @@
 //! Battery and sleep: the battery's health and charge, what keeps the computer awake now, the
 //! sleeps and wakes of the last week with what woke it, what may wake it (scheduled tasks, devices,
-//! wake timers), and the active power plan's sleep settings. Read only: the page opens Settings and
-//! Optimize, and changes nothing itself.
+//! wake timers), and the power plans and hibernation, changed through the action service.
 
 use std::sync::Arc;
 
@@ -12,11 +11,12 @@ use gpui_kit::{
 use serde_json::{Value, json};
 use vigil_core::state::AppState;
 
-use crate::app::Ctx;
+use crate::app::{Ctx, Focus};
 use crate::data::{self, Src};
-use crate::format::num;
+use crate::format::{num, size};
 use crate::i18n::{t, tf, tn};
 use crate::icons;
+use crate::pages::Page;
 use crate::pages::common::{self, Acting, Acts, when, when_ms};
 use crate::theme::{Tokens, tokens};
 use crate::ui;
@@ -32,6 +32,10 @@ const SLEEP: char = '\u{E708}';
 pub struct PowerPage {
     ctx: Ctx,
     data: Option<Value>,
+    /// The power plans and the hibernation file.
+    tuning: Option<Value>,
+    /// The power plan chosen in the list (its GUID).
+    plan: String,
     loading: bool,
     error: Option<String>,
     all_events: bool,
@@ -45,7 +49,9 @@ impl Acts for PowerPage {
     fn core(&self) -> Option<Arc<AppState>> {
         self.ctx.core.clone()
     }
-    fn after(&mut self, _: &mut Window, _: &mut Context<Self>) {}
+    fn after(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.load(cx);
+    }
 }
 
 /// A timeout in seconds as text ("Never" for 0; "—" when unknown).
@@ -171,22 +177,45 @@ fn hint_text(h: &Value) -> (String, String) {
     }
 }
 
-impl PowerPage {
-    pub fn new(ctx: Ctx, cx: &mut Context<Self>) -> Self {
-        let mut page = Self {
+impl Page for PowerPage {
+    fn build(ctx: Ctx, _: &mut Window, _: &mut Context<Self>) -> Self {
+        Self {
             ctx,
             data: None,
+            tuning: None,
+            plan: String::new(),
             loading: false,
             error: None,
             all_events: false,
             acting: Acting::default(),
-        };
-        page.load(cx);
-        page
+        }
     }
 
+    fn opened(&mut self, _: Option<Focus>, _: &mut Window, cx: &mut Context<Self>) {
+        self.load(cx);
+    }
+
+    fn closed(&mut self, _: &mut Context<Self>) {
+        self.acting.seen();
+    }
+}
+
+impl PowerPage {
     fn load(&mut self, cx: &mut Context<Self>) {
         self.loading = true;
+        let core = self.ctx.core.clone();
+        common::read(
+            cx,
+            move || data::fetch(core.as_ref(), Src::Tuning).ok(),
+            |this: &mut Self, tuning, _| {
+                this.plan = tuning
+                    .as_ref()
+                    .and_then(|t| t.a("powerPlans").iter().find(|p| p.b("active")))
+                    .map(|p| p.s("guid").to_string())
+                    .unwrap_or_default();
+                this.tuning = tuning;
+            },
+        );
         let core = self.ctx.core.clone();
         common::read(
             cx,
@@ -202,6 +231,10 @@ impl PowerPage {
                 }
             },
         );
+    }
+
+    fn tune(&mut self, op: &str, params: Value, window: &mut Window, cx: &mut Context<Self>) {
+        common::send_json(self, json!({"kind": "tuning", "op": op, "params": params}), window, cx);
     }
 
     fn open(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -390,14 +423,107 @@ impl PowerPage {
         panel
     }
 
-    fn plan(&self, d: &Value, tk: &Tokens) -> Div {
+    /// The power plans to choose from.
+    fn plans(&self, battery: bool, cx: &mut Context<Self>, tk: &Tokens) -> Div {
+        let Some(tuning) = &self.tuning else {
+            return div();
+        };
+        let plans = tuning.a("powerPlans");
+        if plans.is_empty() {
+            return div().child(kit::muted(t("battery.noPlans"), tk));
+        }
+        let mut group = ui::radio_group("pw-plans", t("battery.planTitle"));
+        for (i, p) in plans.iter().enumerate() {
+            let guid = p.s("guid").to_string();
+            let weak = cx.entity().downgrade();
+            let ultimate = p.s("name").to_lowercase().contains("ultimate");
+            let note = match guid.to_lowercase().as_str() {
+                "381b4222-f694-41f0-9685-ff5bb260df2e" => Some("battery.planBalanced"),
+                "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c" => Some("battery.planHigh"),
+                "a1841308-3541-4fab-bc81-f71556f20b4a" => Some("battery.planSaver"),
+                _ if ultimate => Some("battery.planUltimate"),
+                _ => None,
+            };
+            group = group
+                .child(ui::radio(
+                    ElementId::NamedInteger("pw-choose".into(), i as u64),
+                    self.plan == guid,
+                    false,
+                    p.s("name").to_string(),
+                    move |_, cx| {
+                        let _ = weak.update(cx, |this, cx| {
+                            this.plan = guid.clone();
+                            cx.notify();
+                        });
+                    },
+                    tk,
+                ))
+                .children(note.map(|n| kit::faint(t(n), tk).pl(px(28.)).pb(px(4.))));
+        }
+        let named = |guid: &str| plans.iter().find(|p| p.s("guid") == guid).map_or("", |p| p.s("name"));
+        let active = plans.iter().find(|p| p.b("active")).map_or("", |p| p.s("guid"));
+        let has_ultimate = plans.iter().any(|p| p.s("name").to_lowercase().contains("ultimate"));
+        let busy = self.acting.busy;
+        let params = json!({
+            "guid": self.plan,
+            "name": named(&self.plan),
+            "previous_name": named(active),
+        });
+        div().flex().flex_col().gap_2().child(group).child(
+            kit::row()
+                .child(
+                    ui::button("pw-use-plan", t("battery.usePlan"))
+                        .disabled(self.plan.is_empty() || self.plan == active || busy)
+                        .on_click(
+                            cx.listener(move |this, _, window, cx| this.tune("power.plan", params.clone(), window, cx)),
+                        ),
+                )
+                .when(!has_ultimate && !battery, |this| {
+                    this.child(
+                        ui::button("pw-ultimate", t("battery.addUltimate"))
+                            .disabled(!self.ctx.elevated || busy)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.tune("power.ultimate", json!({}), window, cx)),
+                            ),
+                    )
+                }),
+        )
+    }
+
+    /// The hibernation file and its switch.
+    fn hibernation(&self, cx: &mut Context<Self>, tk: &Tokens) -> Option<Div> {
+        let h = self.tuning.as_ref()?.at("hibernation");
+        let on = h.b("enabled");
+        let file = size(h.n("fileSize"), 1);
+        let (text, label) = if on {
+            (
+                tf("battery.hibernationOn", &[("size", &file)]),
+                tf("battery.hibernationTurnOff", &[("size", &file)]),
+            )
+        } else {
+            (t("battery.hibernationOff"), t("battery.hibernationTurnOn"))
+        };
+        Some(
+            kit::panel(tk)
+                .child(kit::h2(t("battery.hibernationTitle")))
+                .child(kit::muted(text, tk))
+                .child(
+                    div().flex().child(
+                        ui::button("pw-hibernation", label)
+                            .disabled(!self.ctx.elevated || self.acting.busy)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.tune("power.hibernate", json!({"on": !on}), window, cx)
+                            })),
+                    ),
+                ),
+        )
+    }
+
+    fn plan(&self, d: &Value, cx: &mut Context<Self>, tk: &Tokens) -> Div {
         let p = d.at("plan");
         let battery = d.b("hasBattery");
         let pair = |ac: &str, dc: &str| ac_dc(duration(seconds(p, ac)), duration(seconds(p, dc)), battery);
         let mut rows = Vec::new();
-        if p.has("name") {
-            rows.push(Readout::new(t("battery.planName"), p.s("name")));
-        }
         rows.push(Readout::new(t("battery.sleepAfter"), pair("sleepAc", "sleepDc")));
         rows.push(Readout::new(
             t("battery.hibernateAfter"),
@@ -426,16 +552,11 @@ impl PowerPage {
                 t("battery.modernNo")
             },
         ));
-        let go = self.ctx.clone();
         kit::panel(tk)
             .child(kit::h2(t("battery.planTitle")))
+            .child(self.plans(battery, cx, tk))
+            .child(kit::h3(t("battery.planSettings")))
             .child(kit::readouts("pw-plan", rows, 170., tk))
-            .child(kit::link(
-                "pw-optimize",
-                t("battery.seePlans"),
-                move |window, cx| go.go("optimize", window, cx),
-                tk,
-            ))
     }
 
     /// Sleeps and wakes of the last week: a day strip, what woke it, and the events.
@@ -672,16 +793,11 @@ impl Render for PowerPage {
         if self.loading {
             head = head.child(kit::faint(t("common.reading"), &tk));
         }
-        let go = self.ctx.clone();
         head = head
             .child(div().flex_1())
             .child(
                 ui::command("pw-settings", icons::SETTINGS, t("battery.openSettings"))
                     .on_click(cx.listener(|this, _, window, cx| this.open("ms-settings:powersleep", window, cx))),
-            )
-            .child(
-                ui::command("pw-plans", '\u{EC4A}', t("battery.openPlans"))
-                    .on_click(move |_, window, cx| go.go("optimize", window, cx)),
             )
             .child(ui::separator(&tk))
             .child(
@@ -707,7 +823,10 @@ impl Render for PowerPage {
         for (i, b) in d.a("batteries").iter().enumerate() {
             left = left.child(self.battery(b, i, &tk));
         }
-        left = left.child(self.awake(&d, &tk)).child(self.plan(&d, &tk));
+        left = left
+            .child(self.awake(&d, &tk))
+            .child(self.plan(&d, cx, &tk))
+            .children(self.hibernation(cx, &tk));
         let right = div()
             .flex()
             .flex_col()

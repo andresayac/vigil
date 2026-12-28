@@ -109,7 +109,7 @@ impl PathResolver {
     }
 
     /// `nt_path` ("\Device\HarddiskVolume3\...") with its device as a drive letter; unchanged when
-    /// no drive matches.
+    /// no drive matches. A program on a network share gets its share name.
     pub(crate) fn map(&self, nt_path: &str) -> String {
         for (device, letter) in &self.devices {
             let prefix = nt_path.as_bytes().get(..device.len());
@@ -119,28 +119,30 @@ impl PathResolver {
                 return format!("{letter}{rest}");
             }
         }
-        nt_path.to_string()
+        const NETWORK: &str = r"\Device\Mup\";
+        match nt_path.get(..NETWORK.len()) {
+            Some(start) if start.eq_ignore_ascii_case(NETWORK) => {
+                // A mapped drive adds the redirector's own parts: `;LanmanRedirector\;Z:0000\server\share`.
+                let share = nt_path[NETWORK.len()..]
+                    .split('\\')
+                    .skip_while(|part| part.starts_with(';'));
+                format!(r"\\{}", share.collect::<Vec<_>>().join("\\"))
+            }
+            _ => nt_path.to_string(),
+        }
     }
 
+    /// The image path of a process; "" for one without a file (Registry, Memory Compression) or on
+    /// a volume without a drive letter.
     pub(crate) fn dos_path(&self, pid: u32) -> String {
-        let Some(nt_path) = nt::nt_image_path(pid) else {
-            return String::new();
-        };
-        for (device, letter) in &self.devices {
-            let prefix = nt_path.as_bytes().get(..device.len());
-            if prefix.is_some_and(|p| p.eq_ignore_ascii_case(device.as_bytes()))
-                && let Some(rest) = nt_path.get(device.len()..)
-            {
-                return format!("{letter}{rest}");
-            }
-        }
-        // Processes without a file (Registry, Memory Compression) or volumes without a letter.
-        if nt_path.starts_with('\\') {
-            String::new()
-        } else {
-            nt_path
-        }
+        let path = nt::nt_image_path(pid).map_or_else(String::new, |nt_path| self.map(&nt_path));
+        let complete = path.as_bytes().get(1) == Some(&b':') || is_network(&path);
+        if complete { path } else { String::new() }
     }
+}
+
+fn is_network(path: &str) -> bool {
+    path.starts_with(r"\\")
 }
 
 #[derive(Debug, Clone, Default)]
@@ -174,7 +176,12 @@ impl DetailsReader {
     fn read(&mut self, pid: u32, created_raw: i64) -> Details {
         let exe = self.paths.dos_path(pid);
         // Cached per executable path: read once per program, not per process.
-        let description = crate::apps::file_description(&exe).unwrap_or_default();
+        // Not from a network share: a server that does not answer would hold every sample.
+        let description = if is_network(&exe) {
+            String::new()
+        } else {
+            crate::apps::file_description(&exe).unwrap_or_default()
+        };
         if pid <= 4 {
             return Details {
                 exe,
@@ -438,5 +445,35 @@ fn row(sample: &RawProcess, info: &Details, cpu: f64, io_bps: f64, window: bool)
         },
         window,
         description: info.description.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_paths_become_the_paths_people_know() {
+        let paths = PathResolver {
+            devices: vec![(r"\Device\HarddiskVolume3\".into(), r"C:\".into())],
+        };
+        let cases = [
+            (
+                r"\Device\HarddiskVolume3\Windows\notepad.exe",
+                r"C:\Windows\notepad.exe",
+            ),
+            (r"\device\harddiskvolume3\a.exe", r"C:\a.exe"),
+            (r"\Device\HarddiskVolume30\a.exe", r"\Device\HarddiskVolume30\a.exe"),
+            (r"\Device\Mup\server\share\a.exe", r"\\server\share\a.exe"),
+            (
+                r"\Device\Mup\;LanmanRedirector\;Z:0000000000012345\server\share\a.exe",
+                r"\\server\share\a.exe",
+            ),
+            ("Registry", "Registry"),
+        ];
+        for (device, expected) in cases {
+            assert_eq!(paths.map(device), expected);
+        }
+        assert!(PathResolver::new().dos_path(std::process::id()).as_bytes().get(1) == Some(&b':'));
     }
 }

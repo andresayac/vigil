@@ -9,11 +9,12 @@ use gpui_kit::{
 };
 use serde_json::Value;
 
-use crate::app::Ctx;
+use crate::app::{Ctx, Focus};
 use crate::i18n::t;
 use crate::i18n::tf;
 use crate::icons;
-use crate::pages::watchui::{clock, kind_label, severity_look, since, state_color, state_line, target_label};
+use crate::pages::Page;
+use crate::pages::watchui::{clock, kind_label, severity_look, since, state_color, state_line, target_page};
 use crate::theme::tokens;
 use crate::ui;
 use crate::ui::kit::{self, J as _};
@@ -31,20 +32,24 @@ pub struct AlertsPage {
     _subscriptions: Vec<Subscription>,
 }
 
-impl AlertsPage {
-    pub fn new(ctx: Ctx, cx: &mut Context<Self>) -> Self {
-        let subscriptions = vec![cx.observe(&ctx.report, |this, _, cx| this.load(cx))];
-        let mut page = Self {
+impl Page for AlertsPage {
+    fn build(ctx: Ctx, _: &mut Window, cx: &mut Context<Self>) -> Self {
+        let subscriptions = vec![cx.observe(&ctx.background, |this, _, cx| this.load(cx))];
+        Self {
             ctx,
             alerts: Vec::new(),
             kind: None,
             confirm_clear: false,
             _subscriptions: subscriptions,
-        };
-        page.load(cx);
-        page
+        }
     }
 
+    fn opened(&mut self, _: Option<Focus>, _: &mut Window, cx: &mut Context<Self>) {
+        self.load(cx);
+    }
+}
+
+impl AlertsPage {
     fn load(&mut self, cx: &mut Context<Self>) {
         self.alerts = self.ctx.watch_alerts().as_array().cloned().unwrap_or_default();
         self.alerts.truncate(200);
@@ -229,10 +234,10 @@ impl Render for AlertsPage {
             let scan = a.s("kind") == "scan";
             // A newer Vigil: its `target` is the release page (the core checks it again).
             let release = a.s("kind") == "update";
-            let label = target_label(&target);
-            let action: Option<String> = match label {
+            let page = target_page(&target);
+            let action: Option<String> = match page {
                 _ if release => Some(t("update.openRelease")),
-                Some(l) => Some(tf("alerts.open", &[("page", &t(l))])),
+                Some(page) => Some(tf("alerts.open", &[("page", &page.title())])),
                 None if unread => Some(t("alerts.markRead")),
                 None => None,
             };
@@ -294,8 +299,8 @@ impl Render for AlertsPage {
                                     let _ = c.shell.update(cx, |shell, cx| shell.open_release(&target, window, cx));
                                 } else if scan {
                                     crate::pages::watchui::open_auto_report(&c, window, cx);
-                                } else if label.is_some() {
-                                    c.go(&target, window, cx);
+                                } else if let Some(page) = page {
+                                    c.go(page.key, window, cx);
                                 }
                             },
                             &tk,

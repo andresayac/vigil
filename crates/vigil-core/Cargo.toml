@@ -9,6 +9,9 @@ repository.workspace = true
 rust-version.workspace = true
 publish = false
 
+[dev-dependencies]
+vigil-testkit = { path = "../vigil-testkit" }
+
 [dependencies]
 vigil-i18n = { path = "../vigil-i18n" }
 serde = { version = "1", features = ["derive"] }

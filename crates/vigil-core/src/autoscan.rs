@@ -198,7 +198,7 @@ pub struct AutoScanState {
 }
 
 /// What the UI shows about automatic scans.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AutoScanView {
     /// "off", "daily" or "weekly".
@@ -1199,22 +1199,10 @@ mod tests {
         std::fs::write(outside.0.join("scan-20261101-120000-auto-report.json"), b"{}").expect("write");
         let dir = TempDir::new("linked");
         let link = dir.0.join("scans");
-        // A junction needs no privilege (unlike a symbolic link).
-        let mklink = std::env::var_os("SystemRoot")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
-            .join(r"System32\cmd.exe");
-        let made = std::process::Command::new(mklink)
-            .args(["/d", "/c", "mklink", "/J"])
-            .arg(&link)
-            .arg(&outside.0)
-            .output()
-            .is_ok_and(|o| o.status.success());
-        if made {
-            assert_eq!(prune(&link, 0), 0, "a folder that is a link is left alone");
-            assert!(outside.0.join("scan-20261101-120000-auto-report.json").exists());
-            let _ = std::fs::remove_dir(&link);
-        }
+        vigil_testkit::junction(&link, &outside.0);
+        assert_eq!(prune(&link, 0), 0, "a folder that is a link is left alone");
+        assert!(outside.0.join("scan-20261101-120000-auto-report.json").exists());
+        let _ = std::fs::remove_dir(&link);
         // A missing folder: nothing to do.
         assert_eq!(prune(&dir.0.join("missing"), 0), 0);
     }

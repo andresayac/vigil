@@ -15,13 +15,15 @@ use gpui_kit::{
     Subscription, Window, div, px,
 };
 use serde_json::Value;
-use vigil_core::inspect::StartupSignature;
 use vigil_core::requests::Request;
+use vigil_core::signatures::FileSignature;
 use vigil_core::state::AppState;
 use vigil_sys::startup::StartupEntry;
 
+use crate::app::{Ctx, Focus};
 use crate::i18n::{t, tf, tn};
 use crate::icons;
+use crate::pages::Page;
 use crate::pages::common::{self, Acting, Acts};
 use crate::theme::{Tokens, tokens};
 use crate::ui;
@@ -91,6 +93,22 @@ fn impact_of<'a>(impact: &'a Value, executable: &str) -> Option<&'a Value> {
         .or_else(|| programs.iter().find(|p| field(p, "key") == name))
 }
 
+/// The table's columns; the impact column only when it can be read (administrator rights, or
+/// Windows' measurements are readable anyway).
+fn columns(impact: bool) -> Vec<GridCol> {
+    let mut cols = vec![
+        GridCol::new("name", t("startup.colName"), 300.),
+        GridCol::new("publisher", t("startup.colPublisher"), 220.),
+        GridCol::new("status", t("startup.colStatus"), 130.),
+    ];
+    if impact {
+        cols.push(GridCol::new("impact", t("startup.colImpact"), 130.));
+    }
+    cols.push(GridCol::new("signature", t("startup.colSignature"), 150.));
+    cols.push(GridCol::new("location", t("startup.colLocation"), 260.));
+    cols
+}
+
 /// The impact column: text and sort rank.
 fn impact_cell(found: Option<&Value>) -> (String, f64) {
     match found.and_then(|p| p.get("level")).and_then(Value::as_str) {
@@ -108,7 +126,7 @@ fn seconds(ms: f64) -> String {
 /// The signature column: text, colour (only when something is wrong) and sort rank.
 fn signature(
     e: &StartupEntry,
-    found: Option<&StartupSignature>,
+    found: Option<&FileSignature>,
     checking: bool,
     tk: &Tokens,
 ) -> (String, gpui_kit::Hsla, f64) {
@@ -141,7 +159,7 @@ fn signature(
 
 pub struct StartupPage {
     rows: Vec<StartupEntry>,
-    signatures: HashMap<String, StartupSignature>,
+    signatures: HashMap<String, FileSignature>,
     checking: bool,
     /// Startup impact and start durations (`vigil_sys::bootimpact`), read in the background.
     impact: Value,
@@ -151,8 +169,7 @@ pub struct StartupPage {
     search: Entity<InputState>,
     loading: bool,
     error: Option<String>,
-    core: Option<Arc<AppState>>,
-    elevated: bool,
+    ctx: Ctx,
     acting: Acting,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -163,30 +180,21 @@ impl Acts for StartupPage {
         &mut self.acting
     }
     fn core(&self) -> Option<Arc<AppState>> {
-        self.core.clone()
+        self.ctx.core.clone()
     }
     fn after(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.load(cx);
     }
 }
 
-impl StartupPage {
-    pub fn new(core: Option<Arc<AppState>>, elevated: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let cols = vec![
-            GridCol::new("name", t("startup.colName"), 300.),
-            GridCol::new("publisher", t("startup.colPublisher"), 220.),
-            GridCol::new("status", t("startup.colStatus"), 130.),
-            GridCol::new("impact", t("startup.colImpact"), 130.),
-            GridCol::new("signature", t("startup.colSignature"), 150.),
-            GridCol::new("location", t("startup.colLocation"), 260.),
-        ];
+impl Page for StartupPage {
+    fn build(ctx: Ctx, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let table = cx.new(|cx| {
-            TableState::new(Grid::new(t("startup.empty"), cols), window, cx)
+            TableState::new(Grid::new(t("startup.empty"), columns(ctx.elevated)), window, cx)
                 .row_selectable(false)
                 .col_movable(false)
         });
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("startup.search")));
-        grid::seed(&search, &table, window, cx);
         let subscriptions = vec![
             cx.observe(&table, |_, _, cx| cx.notify()),
             cx.subscribe(&search, |this, input, event: &InputEvent, cx| {
@@ -200,7 +208,7 @@ impl StartupPage {
                 }
             }),
         ];
-        let mut page = Self {
+        Self {
             rows: Vec::new(),
             signatures: HashMap::new(),
             checking: false,
@@ -210,19 +218,27 @@ impl StartupPage {
             search,
             loading: false,
             error: None,
-            core,
-            elevated,
+            ctx,
             acting: Acting::default(),
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
-        };
-        window.focus(&page.focus, cx);
-        page.load(cx);
-        page
+        }
     }
 
+    fn opened(&mut self, focus: Option<Focus>, window: &mut Window, cx: &mut Context<Self>) {
+        grid::search_for(focus, &self.search, &self.table, window, cx);
+        window.focus(&self.focus, cx);
+        self.load(cx);
+    }
+
+    fn closed(&mut self, _: &mut Context<Self>) {
+        self.acting.seen();
+    }
+}
+
+impl StartupPage {
     fn load(&mut self, cx: &mut Context<Self>) {
-        if self.core.is_none() {
+        if self.ctx.core.is_none() {
             let (rows, signatures) = crate::demo_pages::startup();
             self.rows = rows;
             crate::search::remember_startup(&self.rows);
@@ -245,7 +261,7 @@ impl StartupPage {
 
     /// The measured startup impact and start durations (administrator rights; nothing is changed).
     fn read_impact(&mut self, cx: &mut Context<Self>) {
-        let core = self.core.clone();
+        let core = self.ctx.core.clone();
         common::read(
             cx,
             move || crate::data::fetch(core.as_ref(), crate::data::Src::StartupImpact).unwrap_or(Value::Null),
@@ -289,7 +305,7 @@ impl StartupPage {
         );
     }
 
-    /// Each signature check runs PowerShell, so they are read after the list and never hold it up.
+    /// Checking a signature reads the whole file, so they come after the list and never hold it up.
     fn check(&mut self, cx: &mut Context<Self>) {
         let mut paths: Vec<String> = self
             .rows
@@ -315,8 +331,14 @@ impl StartupPage {
         );
     }
 
+    /// Whether the impact column has something to show.
+    fn impact_readable(&self) -> bool {
+        self.ctx.elevated || self.impact.get("measured").and_then(Value::as_bool).unwrap_or(false)
+    }
+
     fn fill(&mut self, cx: &mut Context<Self>) {
         let tk = *tokens(cx);
+        let with_impact = self.impact_readable();
         let rows: Vec<GridRow> = self
             .rows
             .iter()
@@ -334,14 +356,12 @@ impl StartupPage {
                 if e.own {
                     name.text = format!("{} · {}", name.text, t("startup.own"));
                 }
-                let cells = vec![
-                    name,
-                    GridCell::text(publisher(e)),
-                    GridCell::text(state).ranked(rank),
-                    GridCell::text(impact).ranked(impact_rank),
-                    GridCell::text(sig).ranked(sig_rank).color(color),
-                    GridCell::text(location(e)),
-                ];
+                let mut cells = vec![name, GridCell::text(publisher(e)), GridCell::text(state).ranked(rank)];
+                if with_impact {
+                    cells.push(GridCell::text(impact).ranked(impact_rank));
+                }
+                cells.push(GridCell::text(sig).ranked(sig_rank).color(color));
+                cells.push(GridCell::text(location(e)));
                 let search = format!(
                     "{} {} {} {} {}",
                     e.name, e.description, e.publisher, e.command, e.location
@@ -352,6 +372,7 @@ impl StartupPage {
             })
             .collect();
         self.table.update(cx, |table, cx| {
+            table.delegate_mut().set_cols(columns(with_impact));
             table.delegate_mut().set_rows(rows);
             table.refresh(cx);
             cx.notify();
@@ -385,14 +406,14 @@ impl StartupPage {
     fn details(&self, e: &StartupEntry, tk: &Tokens) -> gpui_kit::Div {
         let (state, _) = status(e);
         let note = if e.kind == "policy" {
-            if self.elevated {
+            if self.ctx.elevated {
                 t("startup.policyNote")
             } else {
                 t("startup.policyAdminNote")
             }
         } else if !e.can_toggle {
             t("startup.onceNote")
-        } else if e.scope == "machine" && !self.elevated {
+        } else if e.scope == "machine" && !self.ctx.elevated {
             t("startup.adminNote")
         } else if !e.exists {
             t("startup.missingNote")
@@ -509,13 +530,12 @@ impl StartupPage {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        let measured = self.impact.get("measured").and_then(Value::as_bool).unwrap_or(false);
-        let needs_admin = self.impact.get("needsAdmin").and_then(Value::as_bool).unwrap_or(false);
+        // Without the rights the column is hidden and one line says why.
+        if !self.impact_readable() {
+            return t("startup.impactNeedsAdmin");
+        }
         if self.impact.is_null() {
             return t("startup.impactReading");
-        }
-        if !measured && needs_admin && !self.elevated {
-            return t("startup.impactNeedsAdmin");
         }
         let mut line = t("startup.impactNote");
         let ms = |b: &Value| b.get("bootMs").and_then(Value::as_f64).unwrap_or(0.0);
@@ -541,12 +561,12 @@ impl Render for StartupPage {
         let busy = self.acting.busy;
         let switchable = current
             .as_ref()
-            .is_some_and(|e| e.can_toggle && (e.scope == "user" || self.elevated))
+            .is_some_and(|e| e.can_toggle && (e.scope == "user" || self.ctx.elevated))
             && !busy;
         let can_enable = switchable && current.as_ref().is_some_and(|e| !e.enabled);
         let can_disable = switchable && current.as_ref().is_some_and(|e| e.enabled);
         let policy = current.as_ref().is_some_and(|e| e.kind == "policy");
-        let can_delete = policy && self.elevated && !busy;
+        let can_delete = policy && self.ctx.elevated && !busy;
         let target = current
             .as_ref()
             .map(|e| {
@@ -630,6 +650,7 @@ impl Render for StartupPage {
             .child(div().text_size(px(12.)).text_color(tk.ink3).child(t("startup.note")))
             .child(div().text_size(px(12.)).text_color(tk.ink3).child(self.impact_line()))
             .children(self.acting.bar("st-result", &tk))
+            .child(grid::sort_row(&self.table, cx))
             .child(grid::frame(&tk).child(grid::table(&self.table, t("page.startup"))))
             .when_some(current.as_ref(), |this, e| this.child(self.details(e, &tk)))
             .child(

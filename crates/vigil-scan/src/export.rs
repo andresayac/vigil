@@ -649,7 +649,7 @@ mod tests {
     /// one cell per column, no cell starts a formula, and the SARIF is valid JSON.
     #[test]
     fn any_text_exports_safely() {
-        use crate::fuzz::{Rng, check_text};
+        use vigil_testkit::fuzz::{Rng, check_text};
         let mut rng = Rng::new(27);
         let tokens = &[
             "=",

@@ -15,11 +15,12 @@ use gpui_kit::{
 use serde_json::{Value, json};
 use vigil_core::state::AppState;
 
-use crate::app::Ctx;
+use crate::app::{Ctx, Focus};
 use crate::data::{self, Src};
 use crate::format::size;
 use crate::i18n::{t, tf, tn};
 use crate::icons;
+use crate::pages::Page;
 use crate::pages::common::{self, Acting, Acts, when};
 use crate::theme::{Tokens, tokens};
 use crate::ui;
@@ -117,20 +118,20 @@ impl Acts for ProgramsPage {
     }
 }
 
-impl ProgramsPage {
-    pub fn new(ctx: Ctx, window: &mut Window, cx: &mut Context<Self>) -> Self {
+impl Page for ProgramsPage {
+    fn build(ctx: Ctx, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let cols = vec![
             GridCol::new("name", t("programs.colName"), 300.),
             GridCol::new("publisher", t("programs.colPublisher"), 200.),
             GridCol::new("version", t("programs.colVersion"), 120.),
-            GridCol::new("installed", t("programs.colInstalled"), 120.),
+            GridCol::new("installed", t("programs.colInstalled"), 120.).date(),
             GridCol::new("size", t("programs.colSize"), 90.).numeric(),
             GridCol::new("scope", t("programs.colScope"), 150.),
         ];
         let table = grid::new_state(t("programs.empty"), cols, window, cx);
         let (search, searching) = grid::search(&table, t("programs.search"), window, cx);
         let subscriptions = vec![searching, cx.observe(&table, |_, _, cx| cx.notify())];
-        let mut page = Self {
+        Self {
             ctx,
             rows: Vec::new(),
             signatures: HashMap::new(),
@@ -144,12 +145,21 @@ impl ProgramsPage {
             acting: Acting::default(),
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
-        };
-        window.focus(&page.focus, cx);
-        page.load(cx);
-        page
+        }
     }
 
+    fn opened(&mut self, focus: Option<Focus>, window: &mut Window, cx: &mut Context<Self>) {
+        grid::search_for(focus, &self.search, &self.table, window, cx);
+        window.focus(&self.focus, cx);
+        self.load(cx);
+    }
+
+    fn closed(&mut self, _: &mut Context<Self>) {
+        self.acting.seen();
+    }
+}
+
+impl ProgramsPage {
     fn load(&mut self, cx: &mut Context<Self>) {
         self.loading = true;
         let core = self.ctx.core.clone();
@@ -610,6 +620,7 @@ impl Render for ProgramsPage {
                     .min_h_0()
                     .flex()
                     .gap_3()
+                    .child(grid::sort_row(&self.table, cx))
                     .child(grid::frame(&tk).child(grid::table(&self.table, t("page.programs"))))
                     .when_some(current, |this, p| {
                         this.child(

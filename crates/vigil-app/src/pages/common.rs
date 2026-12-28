@@ -11,6 +11,7 @@ use vigil_core::requests::Request;
 use vigil_core::state::AppState;
 
 use crate::actions::{self, Outcome};
+use crate::app::Ctx;
 use crate::i18n::t;
 use crate::theme::Tokens;
 use crate::ui::grid::{Grid, PAGE};
@@ -25,6 +26,12 @@ pub struct Acting {
 }
 
 impl Acting {
+    /// The page closes: the result of a finished request was seen. One that ends while the page is
+    /// closed waits there until it opens again.
+    pub fn seen(&mut self) {
+        self.outcome = None;
+    }
+
     /// The InfoBar for the progress or the last result (`None`: nothing to say).
     pub fn bar(&self, id: &'static str, tk: &Tokens) -> Option<gpui_kit::AnyElement> {
         let (severity, text) = match (&self.progress, &self.outcome) {
@@ -117,6 +124,42 @@ pub fn read<T: 'static, R: Send + 'static>(
         });
     })
     .detach();
+}
+
+/// Ignores (or, with `value` false, brings back) findings and shows it on every page. The list is
+/// saved in the background; `done` hears whether it could be.
+pub fn ignore<T: 'static>(
+    ctx: &Ctx,
+    ids: Vec<String>,
+    value: bool,
+    cx: &mut Context<T>,
+    done: impl FnOnce(&mut T, Result<(), String>, &mut Context<T>) + 'static,
+) {
+    let core = ctx.core.clone();
+    let report = ctx.report.clone();
+    let mut now = report.read(cx).ignored.clone();
+    read(
+        cx,
+        move || match &core {
+            Some(core) => vigil_core::api::ignored_set(core, &ids, value),
+            None => {
+                now.retain(|x| !ids.contains(x));
+                if value {
+                    now.extend(ids);
+                }
+                Ok(now)
+            }
+        },
+        move |page, result, cx| {
+            let result = result.map(|now| {
+                report.update(cx, |r, cx| {
+                    r.ignored = now;
+                    cx.notify();
+                });
+            });
+            done(page, result, cx);
+        },
+    );
 }
 
 /// Moves a grid's selection (`isize::MIN` / `MAX`: first / last) and scrolls it into view.

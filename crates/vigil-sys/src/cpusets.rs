@@ -1,7 +1,8 @@
 //! The logical processors of this computer as Windows CPU Sets (they span processor groups, unlike the
 //! old affinity masks), and the CPU Sets a process is limited to. Read-only.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use vigil_i18n::tr;
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::SystemInformation::{
     CpuSetInformation, GetSystemCpuSetInformation, SYSTEM_CPU_SET_INFORMATION,
@@ -12,7 +13,7 @@ use crate::error::SysError;
 
 /// One logical processor. `index` is Vigil's number for it (0..n, by processor group and number), the
 /// one the UI shows and the affinity action takes; `id` is the CPU Set id Windows uses.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LogicalProcessor {
     pub index: u32,
@@ -97,7 +98,7 @@ impl Drop for Process {
 pub fn process_cpu_sets(pid: u32) -> Result<Vec<u32>, SysError> {
     // SAFETY: plain call; the handle is owned by `Process`.
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }
-        .map_err(|e| SysError::new(format!("process {pid} cannot be read ({})", e.message()), e.code().0))?;
+        .map_err(|e| SysError::new(tr!("process {0} cannot be read ({1})", pid, e.message()), e.code().0))?;
     let handle = Process(handle);
     let mut ids = vec![0u32; 256];
     let mut required = 0u32;
@@ -111,7 +112,11 @@ pub fn process_cpu_sets(pid: u32) -> Result<Vec<u32>, SysError> {
     if !ok.as_bool() {
         let error = windows::core::Error::from_thread();
         return Err(SysError::new(
-            format!("the processors of process {pid} cannot be read ({})", error.message()),
+            tr!(
+                "the processors of process {0} cannot be read ({1})",
+                pid,
+                error.message()
+            ),
             error.code().0,
         ));
     }

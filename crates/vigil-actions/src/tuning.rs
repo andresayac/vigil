@@ -21,7 +21,7 @@ use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::core::{HSTRING, PCWSTR};
 
 use crate::cmdline::{basename, is_abs, normpath};
-use crate::engine::{Builtin, Outcome, run_fn, undo_fn};
+use crate::engine::{OpDef, Outcome};
 use crate::error::{ActionError, Result, fail};
 use crate::guards::guard_service;
 use crate::ops::{live_process, sc, service_reg, service_start, start_arg, undo_service_disable};
@@ -31,6 +31,7 @@ use crate::registry::{reg_read, reg_write, restore_value};
 use crate::runner::{first_line, ps_ok, run, tool};
 use crate::store::Store;
 use vigil_i18n::{tl, tr};
+use vigil_sys::size::format_size;
 
 #[link(name = "ntdll", kind = "raw-dylib")]
 unsafe extern "system" {
@@ -54,46 +55,6 @@ fn priority_label(name: &str) -> String {
         "high" => tr!("High"),
         _ => tr!("Normal"),
     }
-}
-
-/// A number with thousands separated by commas and a fixed count of decimals.
-fn grouped(value: f64, decimals: usize) -> String {
-    let text = format!("{:.*}", decimals, value.abs());
-    let (whole, fraction) = text
-        .split_once('.')
-        .map_or((text.as_str(), None), |(w, f)| (w, Some(f)));
-    let mut out = String::new();
-    for (index, digit) in whole.chars().enumerate() {
-        if index > 0 && (whole.len() - index).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    if let Some(fraction) = fraction {
-        out.push('.');
-        out.push_str(fraction);
-    }
-    if value < 0.0 && text.chars().any(|c| c != '0' && c != '.') {
-        format!("-{out}")
-    } else {
-        out
-    }
-}
-
-/// A size for people: `1,234 bytes`, `12.5 MB`.
-pub fn size_text(value: f64) -> String {
-    let mut value = value;
-    for unit in ["bytes", "KB", "MB", "GB", "TB"] {
-        if value.abs() < 1024.0 || unit == "TB" {
-            return if unit == "bytes" {
-                format!("{} {unit}", grouped(value, 0))
-            } else {
-                format!("{} {unit}", grouped(value, 1))
-            };
-        }
-        value /= 1024.0;
-    }
-    String::new()
 }
 
 // --------------------------------------------------------------------------- processes
@@ -243,8 +204,8 @@ fn op_trim(p: Params<'_>, _store: &Store, _id: &str) -> Result<Outcome> {
     Ok(Outcome::done(tr!(
         "{0} uses {1} of RAM now ({2} before). Windows brings pages back as soon as the program needs them.",
         proc.describe(),
-        size_text(after as f64),
-        size_text(before as f64)
+        format_size(after as f64),
+        format_size(before as f64)
     )))
 }
 
@@ -273,8 +234,8 @@ fn op_trim_all(_p: Params<'_>, _store: &Store, _id: &str) -> Result<Outcome> {
         "trimmed {0} processes; available memory {1} → {2}. Pages come back on demand, so the number drifts back \
          as programs work.",
         trimmed,
-        size_text(available as f64),
-        size_text(after as f64)
+        format_size(available as f64),
+        format_size(after as f64)
     )))
 }
 
@@ -362,7 +323,7 @@ fn op_purge_standby(_p: Params<'_>, _store: &Store, _id: &str) -> Result<Outcome
         let freed = before.saturating_sub(after) * page_size();
         return Ok(Outcome::done(tr!(
             "emptied {0} of standby cache into free memory. Windows refills the cache as files are read again.",
-            size_text(freed as f64)
+            format_size(freed as f64)
         )));
     }
     Ok(Outcome::done(tr!("emptied the standby cache")))
@@ -382,7 +343,7 @@ fn powercfg(args: &[&str], what: &str) -> Result<String> {
         } else {
             line
         };
-        return fail(format!("{what} failed: {detail}"));
+        return fail(tr!("{0} failed: {1}", what, detail));
     }
     Ok(result.out)
 }
@@ -664,92 +625,47 @@ fn op_component_cleanup(_p: Params<'_>, _store: &Store, _id: &str) -> Result<Out
     )))
 }
 
-pub(crate) fn builtin() -> Vec<Builtin> {
-    vec![
-        (
-            "process.priority",
-            run_fn(op_priority),
-            Some(undo_fn(undo_priority)),
-            true,
-        ),
-        (
-            "process.efficiency",
-            run_fn(op_efficiency),
-            Some(undo_fn(undo_efficiency)),
-            true,
-        ),
-        (
-            "process.background",
-            run_fn(op_background),
-            Some(undo_fn(undo_background)),
-            true,
-        ),
-        (
-            "process.affinity",
-            run_fn(op_affinity),
-            Some(undo_fn(undo_affinity)),
-            true,
-        ),
-        ("process.trim", run_fn(op_trim), None, true),
-        ("process.run", run_fn(crate::run::op_run), None, true),
-        ("memory.trim_all", run_fn(op_trim_all), None, false),
-        ("memory.purge_standby", run_fn(op_purge_standby), None, false),
-        (
-            "power.plan",
-            run_fn(op_power_plan),
-            Some(undo_fn(undo_power_plan)),
-            true,
-        ),
-        (
-            "power.ultimate",
-            run_fn(op_power_ultimate),
-            Some(undo_fn(undo_power_ultimate)),
-            false,
-        ),
-        (
-            "power.hibernate",
-            run_fn(op_hibernate),
-            Some(undo_fn(undo_hibernate)),
-            false,
-        ),
-        (
-            "gpu.preference",
-            run_fn(op_gpu_preference),
-            Some(undo_fn(undo_value)),
-            true,
-        ),
-        (
-            "gaming.game_mode",
-            run_fn(op_game_mode),
-            Some(undo_fn(undo_value)),
-            true,
-        ),
-        ("gaming.hags", run_fn(op_hags), Some(undo_fn(undo_value)), false),
-        (
-            "service.manual",
-            run_fn(op_service_manual),
-            Some(undo_fn(undo_service_disable)),
-            false,
-        ),
-        ("disk.optimize", run_fn(op_disk_optimize), None, false),
-        ("disk.component_cleanup", run_fn(op_component_cleanup), None, false),
-    ]
-}
+pub(crate) const OPS: &[OpDef] = &[
+    OpDef::new("process.priority", tl!("Change priority"), op_priority)
+        .undo(undo_priority)
+        .no_admin(),
+    OpDef::new("process.efficiency", tl!("Efficiency mode"), op_efficiency)
+        .undo(undo_efficiency)
+        .no_admin(),
+    OpDef::new("process.background", tl!("Low disk and memory priority"), op_background)
+        .undo(undo_background)
+        .no_admin(),
+    OpDef::new("process.affinity", tl!("Processor affinity"), op_affinity)
+        .undo(undo_affinity)
+        .no_admin(),
+    OpDef::new("process.trim", tl!("Trim memory"), op_trim).no_admin(),
+    OpDef::new("process.run", tl!("Run new task"), crate::run::op_run).no_admin(),
+    OpDef::new("memory.trim_all", tl!("Trim all programs"), op_trim_all),
+    OpDef::new("memory.purge_standby", tl!("Free standby memory"), op_purge_standby),
+    OpDef::new("power.plan", tl!("Switch power plan"), op_power_plan)
+        .undo(undo_power_plan)
+        .no_admin(),
+    OpDef::new("power.ultimate", tl!("Add Ultimate Performance"), op_power_ultimate).undo(undo_power_ultimate),
+    OpDef::new("power.hibernate", tl!("Hibernation"), op_hibernate).undo(undo_hibernate),
+    OpDef::new("gpu.preference", tl!("GPU preference"), op_gpu_preference)
+        .undo(undo_value)
+        .no_admin(),
+    OpDef::new("gaming.game_mode", tl!("Game Mode"), op_game_mode)
+        .undo(undo_value)
+        .no_admin(),
+    OpDef::new("gaming.hags", tl!("GPU scheduling"), op_hags).undo(undo_value),
+    OpDef::new("service.manual", tl!("Service on demand"), op_service_manual).undo(undo_service_disable),
+    OpDef::new("disk.optimize", tl!("Optimize drive"), op_disk_optimize),
+    OpDef::new(
+        "disk.component_cleanup",
+        tl!("Component store cleanup"),
+        op_component_cleanup,
+    ),
+];
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn sizes_read_like_vigil_2() {
-        assert_eq!(size_text(0.0), "0 bytes");
-        assert_eq!(size_text(1000.0), "1,000 bytes");
-        assert_eq!(size_text(1536.0), "1.5 KB");
-        assert_eq!(
-            size_text(5.0 * 1024.0 * 1024.0 * 1024.0 * 1024.0 * 2000.0),
-            "10,000.0 TB"
-        );
-    }
 
     #[test]
     fn plan_identifiers_are_validated() {

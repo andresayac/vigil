@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::path::PathBuf;
+use vigil_i18n::tr;
 
 #[derive(Debug)]
 pub enum ScanError {
@@ -31,9 +32,9 @@ impl fmt::Display for ScanError {
         match self {
             Self::Io { path, error } => write!(f, "{}: {error}", path.display()),
             Self::InvalidReport(reason) => f.write_str(reason),
-            Self::Collector(reason) => write!(f, "the inventory could not be collected: {reason}"),
-            Self::Ai(reason) => write!(f, "AI review failed: {reason}"),
-            Self::Cancelled => f.write_str("the scan was cancelled"),
+            Self::Collector(reason) => f.write_str(&tr!("the inventory could not be collected: {0}", reason)),
+            Self::Ai(reason) => f.write_str(&tr!("AI review failed: {0}", reason)),
+            Self::Cancelled => f.write_str(&tr!("the scan was cancelled")),
         }
     }
 }

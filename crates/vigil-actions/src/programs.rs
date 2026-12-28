@@ -10,14 +10,14 @@ use regex::Regex;
 use serde_json::json;
 use vigil_sys::programs::{Root, Source, UNINSTALL, UNINSTALL_32, is_microsoft, read_entry_in};
 
-use crate::engine::{Builtin, Outcome, run_fn, undo_fn};
+use crate::engine::{OpDef, Outcome};
 use crate::error::{Result, fail};
 use crate::ops::export_key;
 use crate::params::Params;
 use crate::quarantine::new_id;
 use crate::runner::{first_line, run, tool};
 use crate::store::Store;
-use vigil_i18n::tr;
+use vigil_i18n::{tl, tr};
 
 /// An entry directly under the machine's or this account's Uninstall keys.
 static UNINSTALL_ENTRY: LazyLock<Option<Regex>> = LazyLock::new(|| {
@@ -115,14 +115,13 @@ fn undo_remove_entry(u: Params<'_>, _store: &Store) -> Result<String> {
     ))
 }
 
-pub(crate) fn builtin() -> Vec<Builtin> {
-    vec![(
-        "program.remove_entry",
-        run_fn(op_remove_entry),
-        Some(undo_fn(undo_remove_entry)),
-        false,
-    )]
-}
+pub(crate) const OPS: &[OpDef] = &[OpDef::new(
+    "program.remove_entry",
+    tl!("Remove leftover program entry"),
+    op_remove_entry,
+)
+.undo(undo_remove_entry)
+.removes()];
 
 #[cfg(test)]
 mod tests {

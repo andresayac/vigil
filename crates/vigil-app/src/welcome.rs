@@ -12,6 +12,7 @@ use gpui_kit::{
 use crate::app::Ctx;
 use crate::i18n::{t, tf};
 use crate::icons;
+use crate::settings_ui::Section;
 use crate::theme::tokens;
 use crate::ui;
 use crate::ui::kit;
@@ -125,11 +126,11 @@ impl Render for Welcome {
             ),
             2 => Some(
                 ui::button("wl-ai", t("welcome.ai.settings"))
-                    .on_click(close_then(&self.ctx, |s, w, cx| s.open_settings(w, cx))),
+                    .on_click(close_then(&self.ctx, |s, w, cx| s.open_settings(Section::Ai, w, cx))),
             ),
             3 => Some(
                 ui::button("wl-watch", t("welcome.watch.settings"))
-                    .on_click(close_then(&self.ctx, |s, w, cx| s.open_settings(w, cx))),
+                    .on_click(close_then(&self.ctx, |s, w, cx| s.open_settings(Section::Watch, w, cx))),
             ),
             _ => None,
         };
@@ -228,7 +229,7 @@ pub fn open(ctx: Ctx, window: &mut Window, cx: &mut gpui_kit::App) {
 /// Opens the welcome at `step` (`--dialog welcome=N` for previews; 1 is the first step).
 pub fn open_at(ctx: Ctx, step: usize, window: &mut Window, cx: &mut gpui_kit::App) {
     if let Some(watcher) = &ctx.watcher {
-        let _ = watcher.store.update(|file| file.settings.welcome_shown = true);
+        watcher.welcome_shown();
     }
     let step = step.min(STEPS - 1);
     let view = cx.new(|_| Welcome { ctx, step });

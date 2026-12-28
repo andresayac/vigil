@@ -22,7 +22,7 @@ cargo build --release -p vigil-app             :: target\release\vigil.exe (need
 powershell -File installer\build-setup.ps1 -Out dist   :: the setup from target\release\vigil.exe (NSIS)
 powershell -File installer\test-installer.ps1 -ChecksOnly -Exe target\release\vigil.exe
                                                :: the installer test's checks that need no rights (CI runs all)
-powershell -File installer\smoke-window.ps1 -Exe target\debug\vigil.exe [-Only processes,dialog-run] [-Out dir]
+powershell -File installer\smoke-window.ps1 -Exe target\debug\vigil.exe [-Only processes,dialog-run] [-Out dir] [-Jobs 4]
                                                :: every page and dialog in --demo: starts, no panic, no
                                                :: focusable control without a name (CI runs it on every push)
 ```
@@ -35,30 +35,39 @@ start without elevation unless `--elevate` is passed, and release builds take `-
 ```
 crates/
   vigil-i18n/     translations of the core's texts: `tr!` with English templates, catalogs in locales/
-  vigil-sys/      Windows access for live data: processes (NtQuerySystemInformation), PDH metrics, DXGI GPUs,
-                  connections, elevation, process inspector, services, startup entries, scheduled tasks,
-                  firewall rules, installed programs, event logs (reliability, sign-ins, the watch's log
-                  reader), local accounts, groups and sessions, security posture, Defender (WMI), registry
-                  hooks, certificates, network configuration, BITS, service permissions, the vulnerable
-                  driver blocklist, Windows Update, startup impact, power and battery, restore points
-  vigil-scan/     the read-only scan: PowerShell collectors (embedded ps1), rules, analysis, posture, report
+  vigil-sys/      the one reader of Windows, for the pages and the scan alike: processes
+                  (NtQuerySystemInformation), PDH metrics, DXGI GPUs, connections, elevation, process
+                  inspector, services, startup entries, scheduled tasks, firewall rules, installed programs,
+                  packaged apps, file signatures and versions, event logs (reliability, sign-ins, the watch's
+                  log reader), local accounts, groups and sessions, security posture, Defender (WMI), Windows
+                  and shares (`system.rs`), registry hooks, certificates, network configuration, BITS, service
+                  permissions, the vulnerable driver blocklist, Windows Update, startup impact, power and
+                  battery, restore points. Shared: `paths.rs` (where Windows and Vigil keep things),
+                  `folders.rs` (who can write to a folder), `worker.rs` (time limits, COM), `wmi.rs`
+  vigil-scan/     the read-only scan: collection (`collect/`: vigil-sys' readers, the registry, the disk and one
+                  embedded PowerShell script for the event logs), rules, analysis, posture, report
                   (JSON + HTML), export (CSV, SARIF), the signature cache, the AI agent (providers and the
                   tool-calling loop), anonymization, VirusTotal, the release check, and one module per
                   source (browsers, hooks, secrets, com, rmm, shellext, certs, amsi, netcfg, bits, vulndrv…)
   vigil-actions/  the action engine: every change to the system goes through execute() / undo(); guards,
-                  journal, quarantine, tool runner
-  vigil-maint/    maintenance data and primitives: volumes, cleanup targets, space analysis, duplicate
-                  files, the Recycle Bin, hardware, tuning state, insights
-  vigil-core/     the service layer: app state, planner (actions per finding), requests (request -> trusted
+                  journal, quarantine, tool runner, and the operations (an `OPS` table per module: `ops/`,
+                  `storage/`, `accounts.rs`, `tuning.rs`, `autostart.rs`…)
+  vigil-maint/    what the maintenance pages show, read-only: volumes, cleanup targets, space analysis,
+                  duplicate files, hardware, tuning state, insights
+  vigil-core/     the service layer: app state, planner (actions per finding), `requests/` (request -> trusted
                   ActionSpec), native confirmation, the action path (service::run_action), the window's
-                  reads (`api.rs`), settings, secrets, the background watch, its notifications and
-                  automatic scans (`autoscan.rs`), the AI investigation, the MCP tool registry and
-                  `vigil mcp`, export, duplicates, restore points, the update check (`version_check.rs`),
-                  the display sanitizer for untrusted text (`display.rs`), the command lines
-  vigil-app/      vigil.exe: the window (gpui-kit), the tray, the command-line entry points; pages in
-                  src/pages, Fluent controls in src/ui, the Ctrl+K palette (`search.rs`, `palette.rs`), the
-                  welcome (`welcome.rs`), catalogs in locales/, demo data in data/demo.json.
+                  reads (`api.rs`), settings, secrets, the background watch (`watch/`), its notifications and
+                  automatic scans (`autoscan.rs`), the AI investigation, the Assistant (`assistant.rs`),
+                  the MCP tool registry and `vigil mcp` (`mcp/`), export, duplicates, restore points, the
+                  update check (`version_check.rs`), the display sanitizer for untrusted text
+                  (`display.rs`), the command lines
+  vigil-app/      vigil.exe: the window (gpui-kit), the tray, the command-line entry points. `nav.rs` (the
+                  sections and pages, defined once), src/shell (the frame, the navigation pane, find),
+                  src/pages, src/settings_ui (Settings, one file per section), Fluent controls in src/ui, the
+                  Ctrl+K palette (`search.rs`, `palette.rs`), the welcome (`welcome.rs`), catalogs in
+                  locales/, demo data in data/demo.json.
                   It never depends on vigil-actions: it only sends requests to service::run_action
+  vigil-testkit/  for tests only: random and damaged input, temporary trees and profiles
 installer/        vigil.nsi (the per-machine NSIS installer), build-setup.ps1, test-installer.ps1,
                   smoke-window.ps1 (every page and dialog of the window, in CI)
 docs/             ARCHITECTURE.md (how it fits together), NATIVE-UI.md (the window and its Windows 11 look),
@@ -77,10 +86,11 @@ Each crate has its tests next to the code (`#[cfg(test)]`) or in `tests/`; recor
    `crates/vigil-i18n/locales/`. Languages: en, es, fr, pt (Brazil), zh (Simplified). Add every new string to all
    of them; a test fails when one is missing. Never translate keys, enum values, op ids, paths or anything code
    compares.
-2. **The scan is read-only.** `vigil-sys`, `vigil-scan` and `vigil-maint` never change the system.
-   (`vigil-maint::storage` has the cleanup primitives, but they only run through the `storage.*` actions.)
+2. **The scan is read-only.** `vigil-sys`, `vigil-scan` and `vigil-maint` never change the system. What deletes
+   (cleanup, duplicates, the Recycle Bin) lives in `vigil-actions/src/storage` and runs only as `storage.*` actions.
+   A page and the scan read a thing with the same `vigil-sys` function: never write a second reader.
 3. **Every change goes through the action engine.** The window never runs anything: it sends a typed request
-   (`vigil_core::requests::Request`). `vigil-core/src/requests.rs` rebuilds the `ActionSpec` from Rust's own
+   (`vigil_core::requests::Request`). `vigil-core/src/requests/` rebuilds the `ActionSpec` from Rust's own
    state (the loaded report, the live process list, what it measured), validates every value, and `confirm.rs`
    shows a native Windows dialog. Only then `vigil_actions::execute()` runs the handler, journals it and keeps
    what is needed to undo it. That whole path is `vigil_core::service::run_action`; the window only hands it the
@@ -116,7 +126,7 @@ Each crate has its tests next to the code (`#[cfg(test)]`) or in `tests/`; recor
    **AI tools only read.** The tool registry (`vigil-core/src/mcp/registry.rs`), shared by `vigil mcp` and the
    in-app investigation, never changes the computer, never opens a dialog and never builds an `ActionSpec`. Results
    are capped, paged and anonymizable, and their text is data inside a JSON envelope, never instructions. A model
-   may only suggest; actions go through `requests.rs` and the native confirmation like any other.
+   may only suggest; actions go through `requests/` and the native confirmation like any other.
    **The update check is the only other network call**, and it is off by default (Settings > General):
    `vigil-scan/src/release.rs` asks GitHub's latest-release endpoint of this repository over HTTPS with a fixed
    User-Agent (the version only), validates the answer and never downloads or installs anything. Tests use a
@@ -138,8 +148,9 @@ Each crate has its tests next to the code (`#[cfg(test)]`) or in `tests/`; recor
    - A copy in a folder a standard program can change (`vigil_sys::location`, an `AccessCheck` with the
      unelevated token) warns before asking for rights: Cancel keeps it read-only. The installed Program Files
      copy passes silently.
-   - The PowerShell collectors travel through standard input and their results through standard output, never
-     through a temporary folder. `PSModulePath` and the folder variables are reset (`vigil_sys::paths::powershell_env`).
+   - The scan's only PowerShell script (the event logs) travels through standard input and its results through
+     standard output, never through a temporary folder. `PSModulePath` and the folder variables are reset
+     (`vigil_sys::paths::powershell_env`).
    - Folders come from Windows (`SHGetKnownFolderPath` in `vigil_sys::paths`), never from `%ProgramData%`,
      `%LOCALAPPDATA%` or other variables the user's environment can change.
    - The data folder `%ProgramData%\Vigil` is owned by Administrators, and only Administrators and SYSTEM may use
@@ -154,14 +165,21 @@ Each crate has its tests next to the code (`#[cfg(test)]`) or in `tests/`; recor
 1. Write the handler in `vigil-actions` (`fn op_name(params, store) -> Result<Outcome>` and an undo function
    when it can be undone). Re-read the live state first, apply the guards, return an error message for the
    user, and put the undo data in `Outcome.undo`.
-2. Register it in the engine's dispatch table (or with `vigil_actions::register` from `vigil-core` for ops that
-   need other crates, like `storage.clean`). `no_admin` only for changes a standard user may make.
-3. Add a readable name to `op_label()` (History page).
-4. Build the `ActionSpec` where it is offered: `vigil-core/src/planner.rs` for findings, `requests.rs` for
+2. Add it to its module's `OPS` table: `OpDef::new("area.verb", tl!("Name in History"), op_name)`, with
+   `.undo(…)` when it can be undone, `.removes()` when what it acts on disappears from the system and
+   `.no_admin()` only for changes a standard user may make. A new module's table is added to `ops()` in `engine.rs`.
+3. Build the `ActionSpec` where it is offered: `vigil-core/src/planner.rs` for findings, `requests/` for
    pages. Give it an accurate `explain`, `warning`, `destructive`, `reversible` and `admin`.
-5. If a page offers it, add the request to `Request` in `vigil-core/src/requests.rs`; pages send it with
+4. If a page offers it, add the request to `Request` in `vigil-core/src/requests/mod.rs`; pages send it with
    `pages::common::send` (or `send_json` with the request's JSON shape).
-6. Test it without touching the machine (below).
+5. Test it without touching the machine (below).
+
+## Changing the event-log script
+
+The scan leaves out of its findings what Vigil itself runs in PowerShell, by exact hash. When a release changes
+`ps/events.ps1`, `ps/_common.ps1` or the command line that starts them, the hashes of the release before it must be
+in `PUBLISHED_HASHES` (`vigil-scan/src/collect/powershell.rs`), or an update reports the previous version's own
+commands. `cargo test -p vigil-scan --lib own_hashes -- --nocapture`, run at that release's tag, prints them.
 
 ## Tests must not change the machine
 
@@ -181,25 +199,29 @@ Each crate has its tests next to the code (`#[cfg(test)]`) or in `tests/`; recor
 
 ## UI conventions
 
-- The look is Windows 11 Fluent (see `docs/NATIVE-UI.md`): Mica, the native title bar (it keeps snap layouts),
-  Segoe UI Variable, the WinUI 3 tokens in `crates/vigil-app/src/theme.rs` (light and dark), Fluent controls in
-  `src/ui` built on gpui-base primitives (focus, Tab, Enter/Space, accessibility role, name and state).
+- The look is a Windows 11 desktop app, not a web page (see `docs/NATIVE-UI.md`): Mica, the native title bar
+  (it keeps snap layouts), Segoe UI Variable, WinUI 3 metrics in the logo's palette (`crates/vigil-app/src/theme.rs`,
+  light and dark; never the Windows accent), Fluent controls in `src/ui` built on gpui-base primitives (focus,
+  Tab, Enter/Space, accessibility role, name and state). Pages are a title and sections of grouped rows
+  (`kit::section`, `kit::group`, `kit::NavRow`), not lists of links under paragraphs.
 - Colour carries meaning: the six verdict colours are only for verdicts; `chart2` and the per-resource
   `chart_*` hues (CPU, memory, disk, network, GPU, as in Task Manager) only for live measurements;
-  `ok` / `warn` / `bad` only for state; the accent only for interactive elements. Everything else is ink and
-  greys.
+  `ok` / `warn` / `bad` only for state, always with a glyph; the accent only for interactive elements; `brand`
+  only for brand marks (the selected page, the logo). Everything else is ink and teal-tinted greys.
 - Never block the window: slow reads run on the background executor (`pages::common::read`), requests on their
   own thread (`actions.rs`); long jobs report progress through channels. Live data comes from one sampler thread
   that runs only while a live page is open and the window is visible (`live.rs`).
 - Pages read through `crates/vigil-app/src/data.rs`: the core, or the fictitious data of `data/demo.json` with
   `--demo`. Every interactive element has an accessible role and name; charts and the treemap are named groups.
+- A row or card that is itself a button starts from `ui::content_button`, not from the toolkit's `Button`, whose
+  one-line height cuts the tails of letters.
 - Icons come from the Segoe Fluent Icons font; check a new glyph renders before using it.
 
 ## Checking the UI
 
 `cargo run -p vigil-app -- --demo --page <key>` shows any page with fictitious data (`--item ID` selects a
-finding, `--dialog settings|scan|run|search[=text]|welcome[=step]` opens a dialog, `--size WxH` sets the window
-size, `--theme light|dark`, `--lang CODE`). Delete screenshots of the real app, which show real processes and
+finding, `--dialog settings[=section]|scan|run|search[=text]|welcome[=step]` opens a dialog, `--size WxH` sets the
+window size, `--theme light|dark`, `--lang CODE`). Delete screenshots of the real app, which show real processes and
 paths. Demo screenshots stay out of the repository too, except the few the README shows in `docs/screenshots/`:
 demo data only, checked by eye, small optimized PNGs (a test checks every screenshot the README names exists).
 

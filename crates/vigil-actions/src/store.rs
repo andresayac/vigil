@@ -5,6 +5,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use vigil_i18n::tr;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -146,7 +147,7 @@ impl Store {
         };
         for folder in [store.root.clone(), store.quarantine_dir(), store.backup_dir()] {
             fs::create_dir_all(&folder)
-                .map_err(|e| ActionError::new(format!("could not create {}: {}", folder.display(), io_text(&e))))?;
+                .map_err(|e| ActionError::new(tr!("could not create {0}: {1}", folder.display(), io_text(&e))))?;
         }
         Ok(store)
     }
@@ -198,7 +199,7 @@ impl Store {
             .append(true)
             .open(self.journal_path())
             .and_then(|mut file| file.write_all(line.as_bytes()))
-            .map_err(|e| ActionError::new(format!("could not write the journal: {}", io_text(&e))))
+            .map_err(|e| ActionError::new(tr!("could not write the journal: {0}", io_text(&e))))
     }
 
     /// Replaces the record with the same id (the journal is rewritten through a temporary file).
@@ -217,7 +218,7 @@ impl Store {
         let tmp = self.root.join("journal.tmp");
         fs::write(&tmp, text.as_bytes())
             .and_then(|()| fs::rename(&tmp, self.journal_path()))
-            .map_err(|e| ActionError::new(format!("could not write the journal: {}", io_text(&e))))
+            .map_err(|e| ActionError::new(tr!("could not write the journal: {0}", io_text(&e))))
     }
 
     /// Files in quarantine, most recent first.

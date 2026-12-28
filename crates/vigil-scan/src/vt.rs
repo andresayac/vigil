@@ -6,6 +6,7 @@
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+use vigil_i18n::tr;
 
 use serde_json::{Map, Value, json};
 
@@ -36,7 +37,7 @@ impl std::error::Error for VtError {}
 /// Reputation of a hash. `known` is false when VirusTotal has never seen the file.
 pub fn lookup(sha256: &str, api_key: &str, base: &str, timeout: Duration) -> Result<Map<String, Value>, VtError> {
     if !SHA256_RE.is_match(sha256) {
-        return Err(VtError::Failed("invalid SHA-256 hash".into()));
+        return Err(VtError::Failed(tr!("invalid SHA-256 hash")));
     }
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
@@ -44,7 +45,7 @@ pub fn lookup(sha256: &str, api_key: &str, base: &str, timeout: Duration) -> Res
         .user_agent("vigil-scan")
         .build()
         .into();
-    let failed = |error: &dyn fmt::Display| VtError::Failed(format!("could not query VirusTotal: {error}"));
+    let failed = |error: &dyn fmt::Display| VtError::Failed(tr!("could not query VirusTotal: {0}", error));
     let mut response = agent
         .get(format!("{base}{sha256}"))
         .header("x-apikey", api_key)
@@ -59,9 +60,9 @@ pub fn lookup(sha256: &str, api_key: &str, base: &str, timeout: Duration) -> Res
                 .cloned()
                 .unwrap_or_default());
         }
-        401 | 403 => return Err(VtError::Failed("the VirusTotal API key is not valid".into())),
-        429 => return Err(VtError::Quota("the VirusTotal lookup quota is exhausted".into())),
-        code => return Err(VtError::Failed(format!("VirusTotal answered HTTP {code}"))),
+        401 | 403 => return Err(VtError::Failed(tr!("the VirusTotal API key is not valid"))),
+        429 => return Err(VtError::Quota(tr!("the VirusTotal lookup quota is exhausted"))),
+        code => return Err(VtError::Failed(tr!("VirusTotal answered HTTP {0}", code))),
     }
     let data: Value = response.body_mut().read_json().map_err(|e| failed(&e))?;
 

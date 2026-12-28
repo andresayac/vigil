@@ -10,7 +10,6 @@
 //! [`run_action`] blocks (it reads live state, waits for the user and runs the action): call it on
 //! a worker thread, never on the UI thread.
 
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
@@ -19,7 +18,7 @@ use vigil_actions::{ActionSpec, Record};
 use vigil_scan::model::Analysis;
 
 use crate::confirm::{Answer, Prompt};
-use crate::planner::spec;
+use crate::planner::{SpecExt, spec};
 use crate::requests::{self, Context, Plan, Request};
 use crate::state::AppState;
 
@@ -58,14 +57,6 @@ impl ActionOutcome {
         }
     }
 }
-
-/// Ops a standard user may run even when the spec says administrator (they work on own processes).
-const USER_OPS: [&str; 4] = [
-    "process.suspend",
-    "process.resume",
-    "defender.scan_file",
-    "process.terminate",
-];
 
 /// A journal record as History shows it.
 pub fn record_json(record: &Record) -> Value {
@@ -330,7 +321,7 @@ pub fn undo_prompt(steps: &[Record]) -> Prompt {
 }
 
 fn run_spec(st: &AppState, spec: ActionSpec, item: Option<String>, ui: &dyn Ui) -> Result<ActionOutcome, String> {
-    if spec.admin && !st.admin && !USER_OPS.contains(&spec.op.as_str()) {
+    if spec.admin && !st.admin {
         return Err(vigil_i18n::tr!(
             "This action needs administrator rights. Use “Restart as administrator” in the sidebar."
         ));
@@ -441,7 +432,7 @@ fn run_shell(spec: &ActionSpec, hwnd: isize) -> Result<ActionOutcome, String> {
         "shell.tool" => shell::open_tool(&text("name")),
         "signature.verify" => {
             let path = text("path");
-            let info = vigil_actions::verify_signature(Path::new(&path)).map_err(|e| e.to_string())?;
+            let info = vigil_actions::verify_signature(&path);
             return Ok(ActionOutcome::message(signature_text(&path, &info)));
         }
         other => return Err(vigil_i18n::tr!("Unknown request: {0}", other)),
@@ -513,12 +504,21 @@ fn quarantine_action(st: &AppState, id: String, delete: bool, ui: &dyn Ui) -> Re
     if confirm(ui, &prompt) == Answer::Cancel {
         return Ok(ActionOutcome::cancelled());
     }
-    let result = if delete {
-        vigil_actions::delete_quarantined(&id, &st.store)
+    let op = if delete {
+        "quarantine.delete"
     } else {
-        vigil_actions::restore_quarantined(&id, &st.store)
+        "quarantine.restore"
     };
-    result.map(ActionOutcome::message).map_err(|e| e.to_string())
+    let action = spec(op, prompt.title, entry.original_path, "")
+        .params(json!({"id": id}))
+        .irreversible()
+        .no_admin();
+    let record = vigil_actions::execute(&action, &st.store, None, &entry.name);
+    if record.ok() {
+        Ok(ActionOutcome::message(record.message()))
+    } else {
+        Err(record.message().to_string())
+    }
 }
 
 #[cfg(test)]

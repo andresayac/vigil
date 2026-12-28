@@ -12,10 +12,12 @@ use gpui_kit::{
 use vigil_core::requests::Request;
 use vigil_core::state::{AppState, QuarantineEntry};
 
+use crate::app::{Ctx, Focus};
 use crate::format::size;
 use crate::i18n::{t, tn};
 use crate::icons;
-use crate::pages::common::{self, Acting, Acts, when};
+use crate::pages::Page;
+use crate::pages::common::{self, Acting, Acts};
 use crate::theme::tokens;
 use crate::ui;
 use crate::ui::grid::{self, Grid, GridCell, GridCol, GridRow};
@@ -23,8 +25,7 @@ use crate::ui::grid::{self, Grid, GridCell, GridCol, GridRow};
 pub struct QuarantinePage {
     entries: Vec<QuarantineEntry>,
     table: Entity<TableState<Grid>>,
-    core: Option<Arc<AppState>>,
-    elevated: bool,
+    ctx: Ctx,
     acting: Acting,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -35,19 +36,19 @@ impl Acts for QuarantinePage {
         &mut self.acting
     }
     fn core(&self) -> Option<Arc<AppState>> {
-        self.core.clone()
+        self.ctx.core.clone()
     }
     fn after(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.load(cx);
     }
 }
 
-impl QuarantinePage {
-    pub fn new(core: Option<Arc<AppState>>, elevated: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+impl Page for QuarantinePage {
+    fn build(ctx: Ctx, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let cols = vec![
             GridCol::new("file", t("quarantine.file"), 180.),
             GridCol::new("original", t("quarantine.original"), 340.),
-            GridCol::new("when", t("quarantine.when"), 150.),
+            GridCol::new("when", t("quarantine.when"), 150.).date(),
             GridCol::new("size", t("quarantine.size"), 90.).numeric(),
             GridCol::new("sha256", "SHA-256".into(), 220.),
             GridCol::new("reason", t("quarantine.reason"), 220.),
@@ -58,22 +59,29 @@ impl QuarantinePage {
                 .col_movable(false)
         });
         let subscriptions = vec![cx.observe(&table, |_, _, cx| cx.notify())];
-        let mut page = Self {
+        Self {
             entries: Vec::new(),
             table,
-            core,
-            elevated,
+            ctx,
             acting: Acting::default(),
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
-        };
-        window.focus(&page.focus, cx);
-        page.load(cx);
-        page
+        }
     }
 
+    fn opened(&mut self, _: Option<Focus>, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        self.load(cx);
+    }
+
+    fn closed(&mut self, _: &mut Context<Self>) {
+        self.acting.seen();
+    }
+}
+
+impl QuarantinePage {
     fn load(&mut self, cx: &mut Context<Self>) {
-        match self.core.clone() {
+        match self.ctx.core.clone() {
             None => {
                 self.entries = crate::demo_pages::quarantine();
                 self.fill(cx);
@@ -97,7 +105,7 @@ impl QuarantinePage {
                 let cells = vec![
                     GridCell::text(&e.name),
                     GridCell::text(&e.original_path),
-                    GridCell::text(when(&e.quarantined_at)).ranked(0.0),
+                    GridCell::date(&e.quarantined_at),
                     GridCell::num(size(e.size as f64, 1), e.size as f64),
                     GridCell::text(&e.sha256).mono(),
                     GridCell::text(&e.reason),
@@ -126,7 +134,7 @@ impl Render for QuarantinePage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = *tokens(cx);
         let selected = self.table.read(cx).delegate().selected_row().is_some();
-        let can = selected && self.elevated && !self.acting.busy;
+        let can = selected && self.ctx.elevated && !self.acting.busy;
         let scheduled = self
             .table
             .read(cx)
@@ -169,6 +177,7 @@ impl Render for QuarantinePage {
             .children(scheduled.then(|| {
                 ui::info_bar("q-scheduled", ui::Severity::Info, t("quarantine.scheduled"), None, &tk).into_any_element()
             }))
+            .child(grid::sort_row(&self.table, cx))
             .child(grid::frame(&tk).child(grid::table(&self.table, t("page.quarantine"))))
             .child(div().text_size(px(12.)).text_color(tk.ink3).child(tn(
                 "quarantine.count",

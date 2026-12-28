@@ -12,11 +12,12 @@ use gpui_kit::{
 use serde_json::{Value, json};
 use vigil_core::state::AppState;
 
-use crate::app::Ctx;
+use crate::app::{Ctx, Focus};
 use crate::data::{self, Src};
 use crate::format::now_ms;
 use crate::i18n::{t, tf, tn};
 use crate::icons;
+use crate::pages::Page;
 use crate::pages::common::{self, Acting, Acts};
 use crate::theme::{Tokens, tokens};
 use crate::ui;
@@ -82,6 +83,8 @@ pub struct ProtectionPage {
     loading: bool,
     error: Option<String>,
     selected: Option<String>,
+    /// The clock of a running scan ticks.
+    ticking: bool,
     acting: Acting,
     _subscriptions: Vec<Subscription>,
 }
@@ -124,46 +127,63 @@ fn at(ms: i64) -> String {
     }
 }
 
-impl ProtectionPage {
-    pub fn new(ctx: Ctx, cx: &mut Context<Self>) -> Self {
-        let subscriptions = vec![cx.observe(&ctx.report, |this, report, cx| {
+impl Page for ProtectionPage {
+    fn build(ctx: Ctx, _: &mut Window, cx: &mut Context<Self>) -> Self {
+        let subscriptions = vec![cx.observe(&ctx.background, |this, background, cx| {
             // A scan Vigil started ended with its result: read Defender again.
-            if let Some(event) = &report.read(cx).defender_scan
+            if let Some(event) = &background.read(cx).defender_scan
                 && !event.b("running")
                 && !event.at("found").is_null()
                 && this.defender.as_ref().is_some_and(|d| d.at("scan").b("running"))
             {
                 this.load(cx);
             }
+            this.follow_clock(cx);
             cx.notify();
         })];
-        // A clock for the elapsed time of a running scan: it redraws the page only while one runs,
-        // so an idle Protection page costs nothing.
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(1)).await;
-                let alive = this.update(cx, |page, cx| {
-                    if page.scan(cx).is_some_and(|s| s.b("running")) {
-                        cx.notify();
-                    }
-                });
-                if alive.is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
-        let mut page = Self {
+        Self {
             ctx,
             defender: None,
             loading: false,
             error: None,
             selected: None,
+            ticking: false,
             acting: Acting::default(),
             _subscriptions: subscriptions,
-        };
-        page.load(cx);
-        page
+        }
+    }
+
+    fn opened(&mut self, _: Option<Focus>, _: &mut Window, cx: &mut Context<Self>) {
+        self.load(cx);
+    }
+
+    fn closed(&mut self, _: &mut Context<Self>) {
+        self.acting.seen();
+    }
+}
+
+impl ProtectionPage {
+    /// Redraws the elapsed time once a second while a Defender scan runs, and only then.
+    fn follow_clock(&mut self, cx: &mut Context<Self>) {
+        let running = |page: &Self, cx: &gpui_kit::App| page.scan(cx).is_some_and(|s| s.b("running"));
+        if self.ticking || !running(self, cx) {
+            return;
+        }
+        self.ticking = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let goes_on = this.update(cx, |page, cx| {
+                    page.ticking = running(page, cx);
+                    cx.notify();
+                    page.ticking
+                });
+                if !goes_on.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -172,7 +192,7 @@ impl ProtectionPage {
         common::read(
             cx,
             move || data::fetch(core.as_ref(), Src::Protection),
-            |this: &mut Self, result, _| {
+            |this: &mut Self, result, cx| {
                 this.loading = false;
                 match result {
                     Ok(v) => {
@@ -181,6 +201,7 @@ impl ProtectionPage {
                     }
                     Err(e) => this.error = Some(e),
                 }
+                this.follow_clock(cx);
             },
         );
     }
@@ -281,7 +302,7 @@ impl ProtectionPage {
             .as_ref()
             .map(|d| d.at("scan").clone())
             .filter(|s| s.is_object());
-        let progress = self.ctx.report.read(cx).defender_scan.clone();
+        let progress = self.ctx.background.read(cx).defender_scan.clone();
         match (progress, read) {
             (Some(p), Some(r)) if p.n("id") >= r.n("id") => Some(p),
             (Some(p), None) => Some(p),

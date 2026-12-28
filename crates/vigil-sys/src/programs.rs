@@ -8,8 +8,8 @@
 
 use std::path::Path;
 
-use serde::Serialize;
-use windows::Win32::Foundation::{ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, FILETIME, HANDLE, HLOCAL, LocalFree, SYSTEMTIME};
+use serde::{Deserialize, Serialize};
+use windows::Win32::Foundation::{ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, FILETIME, HANDLE, HLOCAL, LocalFree};
 use windows::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSidToSidW};
 use windows::Win32::Security::{GetTokenInformation, PSID, TOKEN_QUERY, TOKEN_USER, TokenUser};
 use windows::Win32::System::ApplicationInstallationAndServicing::{INSTALLSTATE_UNKNOWN, MsiQueryProductStateW};
@@ -19,11 +19,10 @@ use windows::Win32::System::Registry::{
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows::core::{PCWSTR, PWSTR};
 
 use crate::startup::{executable_of, expand, is_host, version_strings};
-use crate::util::{from_wide, wide};
+use crate::util::{days_from_civil, from_wide, local_filetime, wide};
 
 /// Where the 64-bit programs of the machine (and of an account) are listed.
 pub const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
@@ -31,7 +30,7 @@ pub const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstal
 pub const UNINSTALL_32: &str = r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
 
 /// One installed program.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Program {
     /// Stable identity: the full path of its Uninstall key (`HKLM\Software\...\Uninstall\<key>`).
@@ -356,17 +355,6 @@ fn days_in_month(year: i64, month: i64) -> i64 {
     }
 }
 
-/// Days since 1970-01-01 of a civil date (proleptic Gregorian).
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (month + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
 fn day_number(date: &str) -> Option<i64> {
     let mut parts = date.split('-').map(|p| p.parse::<i64>().ok());
     let (year, month, day) = (parts.next()??, parts.next()??, parts.next()??);
@@ -387,21 +375,7 @@ pub fn today() -> String {
 
 /// The local day of a FILETIME (100 ns since 1601, as a number).
 fn local_day(filetime: i64) -> Option<String> {
-    if filetime <= 0 {
-        return None;
-    }
-    let time = FILETIME {
-        dwLowDateTime: filetime as u32,
-        dwHighDateTime: (filetime >> 32) as u32,
-    };
-    let mut utc = SYSTEMTIME::default();
-    let mut local = SYSTEMTIME::default();
-    // SAFETY: both calls only read and write the structures passed.
-    unsafe {
-        FileTimeToSystemTime(&time, &mut utc).ok()?;
-        SystemTimeToTzSpecificLocalTime(None, &utc, &mut local).ok()?;
-    }
-    Some(format!("{:04}-{:02}-{:02}", local.wYear, local.wMonth, local.wDay))
+    local_filetime(filetime).map(|day| format!("{:04}-{:02}-{:02}", day.wYear, day.wMonth, day.wDay))
 }
 
 /// A path as installers write it: quotes and surrounding blanks dropped, variables expanded.

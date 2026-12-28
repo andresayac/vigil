@@ -9,12 +9,12 @@
 
 use serde_json::{Value, json};
 
-use crate::engine::{Builtin, Outcome, run_fn, undo_fn};
+use crate::engine::{OpDef, Outcome};
 use crate::error::{ActionError, Result, fail};
 use crate::params::Params;
 use crate::runner::ps_ok;
 use crate::store::Store;
-use vigil_i18n::tr;
+use vigil_i18n::{tl, tr};
 
 /// Helpers shared by the scripts: the cmdlets' values normalized like the rule list's.
 const NORMALIZE: &str = r#"
@@ -347,28 +347,11 @@ fn undo_rule_delete(u: Params<'_>, _store: &Store) -> Result<String> {
     }
 }
 
-pub(crate) fn builtin() -> Vec<Builtin> {
-    vec![
-        (
-            "firewall.rule_disable",
-            run_fn(op_rule_disable),
-            Some(undo_fn(undo_rule_state)),
-            false,
-        ),
-        (
-            "firewall.rule_enable",
-            run_fn(op_rule_enable),
-            Some(undo_fn(undo_rule_state)),
-            false,
-        ),
-        (
-            "firewall.rule_delete",
-            run_fn(op_rule_delete),
-            Some(undo_fn(undo_rule_delete)),
-            false,
-        ),
-    ]
-}
+pub(crate) const OPS: &[OpDef] = &[
+    OpDef::new("firewall.rule_disable", tl!("Turn off firewall rule"), op_rule_disable).undo(undo_rule_state),
+    OpDef::new("firewall.rule_enable", tl!("Turn on firewall rule"), op_rule_enable).undo(undo_rule_state),
+    OpDef::new("firewall.rule_delete", tl!("Delete firewall rule"), op_rule_delete).undo(undo_rule_delete),
+];
 
 #[cfg(test)]
 mod tests {

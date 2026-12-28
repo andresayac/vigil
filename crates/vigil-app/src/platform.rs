@@ -423,13 +423,10 @@ fn refresh_tip(hwnd: HWND) {
 /// The menu: Open Vigil, Pause / Resume watching, Pause / Resume notifications, New scan, Quit.
 /// Texts follow the watch's language.
 fn show_menu(hwnd: HWND) {
-    let file = SHARED
-        .get()
-        .and_then(|s| s.watcher.clone())
-        .map(|w| (w.store.load(), w.language()));
-    let (file, language) = file.unwrap_or_default();
+    let watcher = SHARED.get().and_then(|s| s.watcher.clone());
+    let language = watcher.as_ref().map(|w| w.language()).unwrap_or_default();
     let texts = watch::in_language(&language, || {
-        let (watching, notifications) = watch::tray_texts(&file);
+        let (watching, notifications) = watcher.as_ref().map(|w| w.tray_texts()).unwrap_or_default();
         [
             vigil_i18n::tr!("Open Vigil"),
             watching,
@@ -607,21 +604,6 @@ pub fn remove_icon() {
     let data = notify_data(HWND(hwnd as *mut _));
     // SAFETY: `data` names this process's icon and outlives the call.
     let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &data) };
-}
-
-/// The Windows accent colour, in the shade WinUI uses for the theme: AccentDark1 on light,
-/// AccentLight2 on dark. `None` when it cannot be read (the Fluent default stays).
-pub fn accent(dark: bool) -> Option<gpui_kit::Hsla> {
-    use windows::UI::ViewManagement::{UIColorType, UISettings};
-    let settings = UISettings::new().ok()?;
-    let kind = if dark {
-        UIColorType::AccentLight2
-    } else {
-        UIColorType::AccentDark1
-    };
-    let c = settings.GetColorValue(kind).ok()?;
-    let rgba = (u32::from(c.R) << 24) | (u32::from(c.G) << 16) | (u32::from(c.B) << 8) | 0xff;
-    Some(gpui_kit::rgba(rgba).into())
 }
 
 #[cfg(test)]

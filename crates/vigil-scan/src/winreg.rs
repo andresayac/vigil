@@ -53,7 +53,7 @@ impl RegData {
         matches!(self, Self::Int(n) if *n == number)
     }
 
-    /// `_as_text(value)`: lists joined with spaces, `None` empty, anything else `str()`.
+    /// The data as one text: lists joined with spaces, nothing for an empty value.
     pub(crate) fn as_text(&self) -> String {
         match self {
             Self::None => String::new(),
@@ -181,7 +181,7 @@ mod imp {
     #[cfg(test)]
     #[test]
     fn any_registry_data_converts() {
-        use crate::fuzz::{Rng, check};
+        use vigil_testkit::fuzz::{Rng, check};
         use windows::Win32::System::Registry::{REG_BINARY, REG_LINK};
         let mut rng = Rng::new(30);
         let kinds = [

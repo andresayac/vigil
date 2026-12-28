@@ -126,7 +126,7 @@ fn esc(text: &str) -> String {
     html_escape(text)
 }
 
-/// `esc(value)`: `None` is empty, anything else is `str(value)`.
+/// A value escaped for HTML; `null` is empty.
 fn esc_v(value: &Value) -> String {
     if value.is_null() {
         String::new()

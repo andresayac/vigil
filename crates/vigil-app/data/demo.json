@@ -88,7 +88,8 @@
   "seconds": 18.4,
   "cancelled": false,
   "capped": false,
-  "groupsCapped": false
+  "groupsCapped": false,
+  "hardLinks": 12
  },
  "restore": {
   "points": [
@@ -4432,7 +4433,8 @@
    "program": "C:\\Program Files (x86)\\Contoso\\Update\\ContosoUpdate.exe",
    "programExists": true,
    "microsoft": false,
-   "userWritable": false
+   "userWritable": false,
+   "wakeToRun": false
   },
   {
    "path": "\\ContosoUpdateTaskUser",
@@ -4499,7 +4501,8 @@
    "program": "C:\\Users\\jdoe\\AppData\\Local\\Contoso\\Update\\ContosoUpdate.exe",
    "programExists": true,
    "microsoft": false,
-   "userWritable": false
+   "userWritable": false,
+   "wakeToRun": false
   },
   {
    "path": "\\Example Notes\\Backup",
@@ -4554,7 +4557,8 @@
    "program": "C:\\Program Files\\Example Notes\\notes.exe",
    "programExists": true,
    "microsoft": false,
-   "userWritable": false
+   "userWritable": false,
+   "wakeToRun": false
   },
   {
    "path": "\\SyncHelper",
@@ -4606,7 +4610,8 @@
    "program": "C:\\Users\\jdoe\\AppData\\Roaming\\SyncHelper\\synchelper.exe",
    "programExists": true,
    "microsoft": false,
-   "userWritable": true
+   "userWritable": true,
+   "wakeToRun": false
   },
   {
    "path": "\\PrintAgent Refresh",
@@ -4658,7 +4663,8 @@
    "program": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
    "programExists": true,
    "microsoft": false,
-   "userWritable": true
+   "userWritable": true,
+   "wakeToRun": false
   },
   {
    "path": "\\Fabrikam\\Telemetry Upload",
@@ -4709,13 +4715,14 @@
    "logonType": "service",
    "elevated": false,
    "lastRun": "2026-10-05T12:00:09",
-   "lastResult": 2147942405,
+   "lastResult": -2147024891,
    "nextRun": "",
    "file": "C:\\Windows\\System32\\Tasks\\Fabrikam\\Telemetry Upload",
    "program": "C:\\Program Files\\Fabrikam\\uploader.exe",
    "programExists": true,
    "microsoft": false,
-   "userWritable": false
+   "userWritable": false,
+   "wakeToRun": false
   },
   {
    "path": "\\Old Game Launcher",
@@ -4776,13 +4783,14 @@
    "logonType": "interactive",
    "elevated": false,
    "lastRun": "2026-06-14T18:22:31",
-   "lastResult": 2147942402,
+   "lastResult": -2147024894,
    "nextRun": "",
    "file": "C:\\Windows\\System32\\Tasks\\Old Game Launcher",
    "program": "D:\\Games\\Launcher\\launcher.exe",
    "programExists": false,
    "microsoft": false,
-   "userWritable": false
+   "userWritable": false,
+   "wakeToRun": false
   },
   {
    "path": "\\Microsoft\\Windows\\Defrag\\ScheduledDefrag",
@@ -4836,7 +4844,8 @@
    "program": "C:\\Windows\\System32\\defrag.exe",
    "programExists": true,
    "microsoft": true,
-   "userWritable": false
+   "userWritable": false,
+   "wakeToRun": false
   },
   {
    "path": "\\Microsoft\\Windows\\WindowsUpdate\\Scheduled Start",
@@ -4888,7 +4897,8 @@
    "program": "C:\\Windows\\System32\\usosvc.dll",
    "programExists": true,
    "microsoft": true,
-   "userWritable": false
+   "userWritable": false,
+   "wakeToRun": false
   }
  ],
  "analysis": {
@@ -6030,7 +6040,8 @@
    "admin": false,
    "selected": true,
    "note": "",
-   "minAgeHours": 0
+   "minAgeHours": 0,
+   "patterns": []
   },
   {
    "key": "thumbnails",
@@ -6046,7 +6057,8 @@
    "admin": false,
    "selected": true,
    "note": "",
-   "minAgeHours": 0
+   "minAgeHours": 0,
+   "patterns": []
   },
   {
    "key": "recycle_bin",
@@ -6062,7 +6074,8 @@
    "admin": false,
    "selected": false,
    "note": "",
-   "minAgeHours": 0
+   "minAgeHours": 0,
+   "patterns": []
   },
   {
    "key": "browser_chrome",
@@ -6078,7 +6091,8 @@
    "admin": false,
    "selected": false,
    "note": "",
-   "minAgeHours": 0
+   "minAgeHours": 0,
+   "patterns": []
   },
   {
    "key": "nvidia_cache",
@@ -6094,7 +6108,8 @@
    "admin": false,
    "selected": false,
    "note": "",
-   "minAgeHours": 0
+   "minAgeHours": 0,
+   "patterns": []
   }
  ],
  "space": {
@@ -6185,7 +6200,9 @@
    "l2Kb": 8192,
    "l3Kb": 32768,
    "socket": "AM5",
-   "virtualization": true
+   "virtualization": true,
+   "manufacturer": "Example",
+   "sockets": 1
   },
   "memory": {
    "slots": 4,
@@ -6198,7 +6215,9 @@
      "bank": "CHANNEL A",
      "type": "DDR5",
      "manufacturer": "Example",
-     "partNumber": "EX-32G"
+     "partNumber": "EX-32G",
+     "slot": "DIMM A2",
+     "formFactor": "DIMM"
     },
     {
      "capacity": 34359738368,
@@ -6207,7 +6226,9 @@
      "bank": "CHANNEL B",
      "type": "DDR5",
      "manufacturer": "Example",
-     "partNumber": "EX-32G"
+     "partNumber": "EX-32G",
+     "slot": "DIMM B2",
+     "formFactor": "DIMM"
     }
    ]
   },
@@ -6219,7 +6240,9 @@
     "vendorId": "10DE",
     "width": 2560,
     "height": 1440,
-    "refreshRate": 165
+    "refreshRate": 165,
+    "deviceId": "2C02",
+    "status": "OK"
    }
   ],
   "disks": [
@@ -6234,7 +6257,12 @@
      "C:"
     ],
     "temperature": 41,
-    "wear": 2
+    "wear": 2,
+    "status": "OK",
+    "temperatureMax": 70,
+    "powerOnHours": 3120,
+    "readErrors": 0,
+    "writeErrors": 0
    }
   ],
   "os": {
@@ -6242,7 +6270,8 @@
    "version": "10.0.26100",
    "build": "26100",
    "arch": "64-bit",
-   "installed": "2026-01-01"
+   "installed": "2026-01-01",
+   "lastBoot": "2026-11-20T08:12:00"
   },
   "board": {
    "manufacturer": "Example",
@@ -6255,13 +6284,19 @@
   },
   "computer": {
    "manufacturer": "Example",
-   "model": "Desktop"
+   "model": "Desktop",
+   "autoPagefile": true,
+   "hypervisor": true
   },
   "pagefiles": [],
   "battery": null,
   "trim": {
-   "ntfs": true
-  }
+   "ntfs": true,
+   "refs": null,
+   "source": "fsutil"
+  },
+  "isAdmin": true,
+  "notes": []
  },
  "insights": [
   {
@@ -7508,14 +7543,14 @@
     "id": "System:1025",
     "category": "update",
     "kind": "install_failed",
-    "severity": "warning",
+    "severity": "info",
     "timeMs": 1795076052000,
     "time": "2026-11-19T03:14:12",
     "log": "System",
     "provider": "Microsoft-Windows-WindowsUpdateClient",
     "eventId": 20,
     "recordId": 1025,
-    "subject": "Contoso Notes 4.2 - Store update",
+    "subject": "Contoso.Notes",
     "version": "",
     "module": "",
     "moduleVersion": "",
@@ -7526,7 +7561,7 @@
     "pathExists": null,
     "publisher": "",
     "count": 0,
-    "message": "Installation Failure: Windows failed to install the following update with error 0x80073D02: Contoso Notes 4.2 - Store update."
+    "message": "Installation Failure: Windows failed to install the following update with error 0x80073D02: 9NCONTOSO123-Contoso.Notes."
    },
    {
     "id": "Application:1012",
@@ -7796,14 +7831,14 @@
     "id": "System:1026",
     "category": "update",
     "kind": "install_failed",
-    "severity": "warning",
+    "severity": "info",
     "timeMs": 1794470592000,
     "time": "2026-11-12T03:03:12",
     "log": "System",
     "provider": "Microsoft-Windows-WindowsUpdateClient",
     "eventId": 20,
     "recordId": 1026,
-    "subject": "Contoso Notes 4.2 - Store update",
+    "subject": "Contoso.Notes",
     "version": "",
     "module": "",
     "moduleVersion": "",
@@ -7814,7 +7849,7 @@
     "pathExists": null,
     "publisher": "",
     "count": 0,
-    "message": "Installation Failure: Windows failed to install the following update with error 0x80073D02: Contoso Notes 4.2 - Store update."
+    "message": "Installation Failure: Windows failed to install the following update with error 0x80073D02: 9NCONTOSO123-Contoso.Notes."
    },
    {
     "id": "Application:1013",
@@ -7964,14 +7999,14 @@
     "id": "System:1027",
     "category": "update",
     "kind": "install_failed",
-    "severity": "warning",
+    "severity": "info",
     "timeMs": 1793868732000,
     "time": "2026-11-05T03:52:12",
     "log": "System",
     "provider": "Microsoft-Windows-WindowsUpdateClient",
     "eventId": 20,
     "recordId": 1027,
-    "subject": "Contoso Notes 4.2 - Store update",
+    "subject": "Contoso.Notes",
     "version": "",
     "module": "",
     "moduleVersion": "",
@@ -7982,7 +8017,7 @@
     "pathExists": null,
     "publisher": "",
     "count": 0,
-    "message": "Installation Failure: Windows failed to install the following update with error 0x80073D02: Contoso Notes 4.2 - Store update."
+    "message": "Installation Failure: Windows failed to install the following update with error 0x80073D02: 9NCONTOSO123-Contoso.Notes."
    },
    {
     "id": "Application:1030",
@@ -8036,14 +8071,14 @@
     "id": "System:1028",
     "category": "update",
     "kind": "install_failed",
-    "severity": "warning",
+    "severity": "info",
     "timeMs": 1793263272000,
     "time": "2026-10-29T03:41:12",
     "log": "System",
     "provider": "Microsoft-Windows-WindowsUpdateClient",
     "eventId": 20,
     "recordId": 1028,
-    "subject": "Contoso Notes 4.2 - Store update",
+    "subject": "Contoso.Notes",
     "version": "",
     "module": "",
     "moduleVersion": "",
@@ -8054,7 +8089,7 @@
     "pathExists": null,
     "publisher": "",
     "count": 0,
-    "message": "Installation Failure: Windows failed to install the following update with error 0x80073D02: Contoso Notes 4.2 - Store update."
+    "message": "Installation Failure: Windows failed to install the following update with error 0x80073D02: 9NCONTOSO123-Contoso.Notes."
    },
    {
     "id": "Application:1031",
@@ -8262,12 +8297,12 @@
     ]
    },
    {
-    "code": "update_repeat",
+    "code": "store_retry",
     "severity": "info",
-    "subject": "Contoso Notes 4.2 - Store update",
-    "detail": "0x80073D02",
-    "title": "An update keeps failing",
-    "text": "Contoso Notes 4.2 - Store update failed to install 4 times (error 0x80073D02). Windows tries again on its own; if it keeps failing, the Windows Update troubleshooter in Settings can repair the update components.",
+    "subject": "Contoso.Notes",
+    "detail": "",
+    "title": "Store apps couldn't update for now",
+    "text": "4 Store app updates did not finish because the app was open, was already updating or was already current (Contoso.Notes). Windows retries on its own; nothing needs doing.",
     "count": 4,
     "events": [
      "System:1025",
@@ -8303,7 +8338,9 @@
    "trayNoticeShown": true,
    "scanSchedule": "daily",
    "scanDay": 1,
-   "scanTime": "12:30"
+   "scanTime": "12:30",
+   "updateCheck": false,
+   "welcomeShown": true
   },
   "autostart": false,
   "recent": [
@@ -8508,7 +8545,18 @@
     "kb": "KB2267602",
     "operation": "install",
     "result": "succeeded",
-    "code": ""
+    "code": "",
+    "storeRetry": false
+   },
+   {
+    "timeMs": 1795150800000,
+    "time": "2026-11-20T05:00:00",
+    "title": "Contoso.Notes",
+    "kb": "",
+    "operation": "install",
+    "result": "failed",
+    "code": "0x80073D02",
+    "storeRetry": true
    },
    {
     "timeMs": 1795069800000,
@@ -8517,7 +8565,8 @@
     "kb": "KB5050009",
     "operation": "install",
     "result": "succeeded",
-    "code": ""
+    "code": "",
+    "storeRetry": false
    },
    {
     "timeMs": 1795062600000,
@@ -8526,7 +8575,8 @@
     "kb": "",
     "operation": "install",
     "result": "failed",
-    "code": "0x80073701"
+    "code": "0x80073701",
+    "storeRetry": false
    },
    {
     "timeMs": 1794983400000,
@@ -8535,7 +8585,8 @@
     "kb": "KB5050010",
     "operation": "install",
     "result": "succeeded",
-    "code": ""
+    "code": "",
+    "storeRetry": false
    },
    {
     "timeMs": 1794810600000,
@@ -8544,7 +8595,8 @@
     "kb": "",
     "operation": "install",
     "result": "failed",
-    "code": "0x80073701"
+    "code": "0x80073701",
+    "storeRetry": false
    },
    {
     "timeMs": 1794551400000,
@@ -8553,7 +8605,8 @@
     "kb": "KB890830",
     "operation": "install",
     "result": "succeeded",
-    "code": ""
+    "code": "",
+    "storeRetry": false
    },
    {
     "timeMs": 1794292200000,
@@ -8562,7 +8615,8 @@
     "kb": "",
     "operation": "install",
     "result": "failed",
-    "code": "0x80240017"
+    "code": "0x80240017",
+    "storeRetry": false
    },
    {
     "timeMs": 1794205800000,
@@ -8571,7 +8625,8 @@
     "kb": "",
     "operation": "install",
     "result": "succeeded",
-    "code": ""
+    "code": "",
+    "storeRetry": false
    },
    {
     "timeMs": 1792477800000,
@@ -8580,7 +8635,8 @@
     "kb": "KB5048001",
     "operation": "install",
     "result": "succeeded",
-    "code": ""
+    "code": "",
+    "storeRetry": false
    },
    {
     "timeMs": 1792391400000,
@@ -8589,7 +8645,8 @@
     "kb": "KB5048001",
     "operation": "install",
     "result": "failed",
-    "code": "0x800F0922"
+    "code": "0x800F0922",
+    "storeRetry": false
    },
    {
     "timeMs": 1791873000000,
@@ -8598,7 +8655,8 @@
     "kb": "KB5007651",
     "operation": "install",
     "result": "succeeded",
-    "code": ""
+    "code": "",
+    "storeRetry": false
    },
    {
     "timeMs": 1789885800000,
@@ -8607,10 +8665,21 @@
     "kb": "KB5046001",
     "operation": "install",
     "result": "succeeded",
-    "code": ""
+    "code": "",
+    "storeRetry": false
    }
   ],
   "failures": [
+   {
+    "title": "Contoso.Notes",
+    "kb": "",
+    "count": 2,
+    "lastMs": 1795150800000,
+    "lastTime": "2026-11-20T05:00:00",
+    "code": "0x80073D02",
+    "fixedLater": false,
+    "storeRetry": true
+   },
    {
     "title": "Contoso Ltd. - Display - 31.0.15.4001",
     "kb": "",
@@ -8618,7 +8687,8 @@
     "lastMs": 1795062600000,
     "lastTime": "2026-11-19T04:30:00",
     "code": "0x80073701",
-    "fixedLater": false
+    "fixedLater": false,
+    "storeRetry": false
    },
    {
     "title": "Fabrikam - Bluetooth - 22.1.0.3",
@@ -8627,7 +8697,8 @@
     "lastMs": 1794292200000,
     "lastTime": "2026-11-10T06:30:00",
     "code": "0x80240017",
-    "fixedLater": false
+    "fixedLater": false,
+    "storeRetry": false
    },
    {
     "title": "2026-10 Cumulative Update for Windows 11 Version 24H2 for x64-based Systems (KB5048001)",
@@ -8636,7 +8707,8 @@
     "lastMs": 1792391400000,
     "lastTime": "2026-10-19T06:30:00",
     "code": "0x800F0922",
-    "fixedLater": true
+    "fixedLater": true,
+    "storeRetry": false
    }
   ],
   "lastInstallMs": 1795307400000,
@@ -8678,6 +8750,13 @@
     "subject": "Contoso Ltd. - Display - 31.0.15.4001",
     "count": 2,
     "detail": "0x80073701"
+   },
+   {
+    "code": "store_retry",
+    "severity": "info",
+    "subject": "Contoso.Notes",
+    "count": 1,
+    "detail": ""
    },
    {
     "code": "restart_pending",
@@ -9228,5 +9307,47 @@
    }
   ],
   "notes": []
+ },
+ "assistantReply": {
+  "answer": "Two things are worth a look. Parsec, a remote-access agent, starts with Windows and its service always waits for connections: if you do not use it, turn it off on the Startup page. And 17.3 GB can be freed safely: an old memory dump from September 2025 and the Recycle Bin.",
+  "links": [
+   {
+    "text": "Open Startup",
+    "page": "startup"
+   },
+   {
+    "text": "Free up space",
+    "page": "storage"
+   },
+   {
+    "text": "See the finding",
+    "page": "findings"
+   }
+  ],
+  "calls": [
+   {
+    "name": "get_scan_summary",
+    "bytes": 3174,
+    "step": 1,
+    "input": {},
+    "ok": true,
+    "ms": 6,
+    "note": ""
+   },
+   {
+    "name": "list_startup",
+    "bytes": 2410,
+    "step": 2,
+    "input": {},
+    "ok": true,
+    "ms": 38,
+    "note": ""
+   }
+  ],
+  "steps": 3,
+  "limit": "",
+  "destination": "Ollama on this computer (demo)",
+  "local": true,
+  "anonymized": false
  }
 }

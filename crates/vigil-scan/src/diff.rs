@@ -75,7 +75,7 @@ pub fn identity(item: &Item) -> String {
 }
 
 /// Detail keys that change from one run to the next without meaning anything.
-const VOLATILE: [&str; 4] = ["pids", "count", "names", "started"];
+const VOLATILE: [&str; 5] = ["pids", "count", "names", "started", "last_run"];
 
 /// A role's identity: its kind and the stable part of its details. Running instances only count
 /// as "running", since their process ids change every time.
@@ -397,6 +397,9 @@ mod tests {
             item.id = format!("{}x", item.id);
             for role in &mut item.roles {
                 role.detail.insert("pids".into(), json!([4242]));
+                if role.kind == "task" {
+                    role.detail.insert("last_run".into(), json!("2026-01-03T04:05:06"));
+                }
             }
         }
         let d = diff(&before, "p", &after);

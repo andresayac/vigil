@@ -77,7 +77,7 @@ impl Rx {
 /// `static NAME: LazyLock<Rx>` for a pattern.
 macro_rules! rx {
     ($name:ident, $pattern:expr) => {
-        static $name: std::sync::LazyLock<$crate::lenient::Rx> =
+        pub(super) static $name: std::sync::LazyLock<$crate::lenient::Rx> =
             std::sync::LazyLock::new(|| $crate::lenient::Rx::new($pattern));
     };
 }
@@ -114,12 +114,12 @@ pub(crate) fn truthy(value: &Value) -> bool {
     }
 }
 
-/// `str(value or "")`.
+/// The text of a value that is set; "" otherwise.
 pub(crate) fn text(value: &Value) -> String {
     if truthy(value) { str_of(value) } else { String::new() }
 }
 
-/// `value or ""`, keeping the original value when it is truthy.
+/// The value itself when it is set; "" otherwise.
 pub(crate) fn or_empty(value: &Value) -> Value {
     if truthy(value) {
         value.clone()
@@ -128,7 +128,7 @@ pub(crate) fn or_empty(value: &Value) -> Value {
     }
 }
 
-/// `value or []` as a slice.
+/// The items of a list; none for anything else.
 pub(crate) fn list(value: &Value) -> &[Value] {
     match value {
         Value::Array(items) => items,
@@ -136,7 +136,7 @@ pub(crate) fn list(value: &Value) -> &[Value] {
     }
 }
 
-/// `value or {}` as a map.
+/// The fields of an object; none for anything else.
 pub(crate) fn obj(value: &Value) -> &Map<String, Value> {
     match value {
         Value::Object(map) => map,
@@ -144,7 +144,7 @@ pub(crate) fn obj(value: &Value) -> &Map<String, Value> {
     }
 }
 
-/// `str(value)` when the value is not `None`.
+/// The text of a value that is not `null`.
 pub(crate) fn opt_str(value: &Value) -> Option<String> {
     if value.is_null() { None } else { Some(str_of(value)) }
 }
@@ -192,7 +192,7 @@ pub(crate) fn as_int(value: &Value) -> Option<i64> {
     }
 }
 
-/// `int(value)` with 0 for anything that cannot be converted.
+/// A whole number, with 0 for anything that is not one.
 pub(crate) fn int_of(value: &Value) -> i64 {
     match value {
         Value::Bool(b) => i64::from(*b),
@@ -213,7 +213,7 @@ pub(crate) fn int_of(value: &Value) -> i64 {
     }
 }
 
-/// `int(text)`: optional sign, ASCII digits, single underscores between digits, outer whitespace.
+/// A whole number in a text: optional sign, ASCII digits, single underscores between digits, outer whitespace.
 pub(crate) fn parse_int(text: &str) -> Option<i64> {
     let s = strip(text);
     let (negative, digits) = match s.as_bytes().first() {
@@ -257,7 +257,7 @@ pub(crate) fn max_of(current: &Value, candidate: &Value) -> Value {
     best.cloned().unwrap_or(Value::Null)
 }
 
-/// The key `json.dumps` writes for a dict key that is not a string.
+/// The JSON key written for a key that is not a string.
 pub(crate) fn json_key(value: &Value) -> String {
     match value {
         Value::String(s) => s.clone(),
@@ -271,7 +271,7 @@ pub(crate) fn json_key(value: &Value) -> String {
 
 // --------------------------------------------------------------------------- str() and repr()
 
-/// `str(value)`.
+/// The plain text of a value, as reports have always shown it.
 pub(crate) fn str_of(value: &Value) -> String {
     match value {
         Value::String(s) => s.clone(),
@@ -279,7 +279,7 @@ pub(crate) fn str_of(value: &Value) -> String {
     }
 }
 
-/// `repr(value)`.
+/// A value spelled out with its quotes, as signals and evidence quote it.
 pub(crate) fn literal_of(value: &Value) -> String {
     match value {
         Value::Null => "None".into(),
@@ -309,7 +309,7 @@ pub(crate) fn literal_of(value: &Value) -> String {
     }
 }
 
-/// `repr(text)` for a string.
+/// A text in quotes, with control characters escaped.
 pub(crate) fn quote_literal(text: &str) -> String {
     let quote = if text.contains('\'') && !text.contains('"') {
         '"'
@@ -340,7 +340,7 @@ pub(crate) fn quote_literal(text: &str) -> String {
     out
 }
 
-/// `repr(bytes)`, used for binary registry values shown as text.
+/// Bytes spelled out, used for binary registry values shown as text.
 pub(crate) fn bytes_literal(data: &[u8]) -> String {
     let quote = if data.contains(&b'\'') && !data.contains(&b'"') {
         b'"'
@@ -367,7 +367,7 @@ pub(crate) fn bytes_literal(data: &[u8]) -> String {
     out
 }
 
-/// `repr(float)`: shortest round-trip digits, exponent below 1e-4 and from 1e16.
+/// A decimal number spelled out: shortest round-trip digits, exponent below 1e-4 and from 1e16.
 pub(crate) fn float_text(value: f64) -> String {
     if value.is_nan() {
         return "nan".into();
@@ -571,14 +571,14 @@ pub(crate) fn round_to(value: f64, digits: usize) -> f64 {
     format!("{value:.digits$}").parse().unwrap_or(value)
 }
 
-// --------------------------------------------------------------------------- json.dumps
+// --------------------------------------------------------------------------- JSON layouts
 
-/// `json.dumps(value, ensure_ascii=False, indent=1)`.
+/// Indented JSON (one space per level), the layout of the saved files.
 pub(crate) fn dumps_pretty(value: &Value) -> String {
     dumps(value, true)
 }
 
-/// `json.dumps(value, ensure_ascii=False, separators=(",", ":"))`.
+/// JSON without spaces, for what is sent to an AI.
 pub(crate) fn dumps_compact(value: &Value) -> String {
     dumps(value, false)
 }

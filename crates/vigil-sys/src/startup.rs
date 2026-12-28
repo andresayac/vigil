@@ -5,18 +5,12 @@
 //! keys — the same switch Task Manager flips. Read-only.
 
 use std::collections::HashMap;
-use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use serde::Serialize;
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS};
-use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
-use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile,
-    STGM_READ,
-};
-use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READ};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY, REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE,
     RegCloseKey, RegEnumValueW, RegOpenKeyExW, RegQueryInfoKeyW,
@@ -25,6 +19,8 @@ use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use windows::core::{Interface, PCWSTR, PWSTR};
 
 use crate::util::{filetime_to_unix_ms, from_wide, wide};
+use crate::version::VersionInfo;
+use crate::worker::Com;
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_ONCE: &str = r"Software\Microsoft\Windows\CurrentVersion\RunOnce";
@@ -409,17 +405,9 @@ pub fn switch_state(data: Option<&[u8]>) -> (bool, Option<i64>) {
 
 /// Environment variables in a command (`%ProgramFiles%`) expanded.
 pub(crate) fn expand(text: &str) -> String {
-    if !text.contains('%') {
-        return text.to_string();
-    }
-    let source = wide(text);
-    let mut buffer = vec![0u16; 4096];
-    // SAFETY: `source` is NUL-terminated; `buffer` is writable for its length.
-    let written = unsafe { ExpandEnvironmentStringsW(PCWSTR(source.as_ptr()), Some(&mut buffer)) };
-    if written == 0 || written as usize > buffer.len() {
-        return text.to_string();
-    }
-    from_wide(&buffer)
+    // Expanded with Windows' own folders, never the process environment (which the user's own
+    // environment, HKCU\Environment, can change): see `paths::known_variables`.
+    crate::paths::expand_known(text).0
 }
 
 /// The program a command line starts: the quoted path, or the longest leading run of words that
@@ -487,14 +475,8 @@ fn folder_command(path: &Path) -> (String, String) {
 
 /// The target and arguments of a shortcut (`.lnk`), read without running anything.
 pub fn shortcut_target(path: &Path) -> Option<(String, String)> {
-    // SAFETY: plain COM initialisation for this thread; balanced below when it succeeded.
-    let initialized = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
-    let result = read_shortcut(path);
-    if initialized {
-        // SAFETY: balances the successful CoInitializeEx above on the same thread.
-        unsafe { CoUninitialize() };
-    }
-    result
+    let _com = Com::apartment();
+    read_shortcut(path)
 }
 
 fn read_shortcut(path: &Path) -> Option<(String, String)> {
@@ -662,69 +644,19 @@ pub fn version_strings(path: &str) -> (String, String) {
     if let Some(found) = VERSIONS.lock().unwrap_or_else(PoisonError::into_inner).get(&key) {
         return found.clone();
     }
-    let found = read_version_strings(path);
+    let found = VersionInfo::read(path)
+        .map(|info| {
+            (
+                info.text("CompanyName").unwrap_or_default(),
+                info.text("FileDescription").unwrap_or_default(),
+            )
+        })
+        .unwrap_or_default();
     VERSIONS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .insert(key, found.clone());
     found
-}
-
-fn query(block: &[u8], query: &str) -> Option<String> {
-    let mut pointer: *mut c_void = std::ptr::null_mut();
-    let mut length = 0u32;
-    let query = wide(query);
-    // SAFETY: `block` holds a version resource read by GetFileVersionInfoW; the out pointers are valid.
-    let found = unsafe { VerQueryValueW(block.as_ptr().cast(), PCWSTR(query.as_ptr()), &mut pointer, &mut length) };
-    if !found.as_bool() || pointer.is_null() || length == 0 {
-        return None;
-    }
-    // SAFETY: VerQueryValueW points inside `block` at `length` UTF-16 units (terminator included).
-    let units = unsafe { std::slice::from_raw_parts(pointer.cast::<u16>(), length as usize) };
-    let text = from_wide(units).trim().to_string();
-    (!text.is_empty()).then_some(text)
-}
-
-fn read_version_strings(path: &str) -> (String, String) {
-    let name = wide(path);
-    // SAFETY: `name` is NUL-terminated.
-    let size = unsafe { GetFileVersionInfoSizeW(PCWSTR(name.as_ptr()), None) };
-    if size == 0 || size > 4 * 1024 * 1024 {
-        return (String::new(), String::new());
-    }
-    let mut block = vec![0u8; size as usize];
-    // SAFETY: `block` is writable for `size` bytes.
-    if unsafe { GetFileVersionInfoW(PCWSTR(name.as_ptr()), None, size, block.as_mut_ptr().cast()) }.is_err() {
-        return (String::new(), String::new());
-    }
-    let mut codes: Vec<String> = Vec::new();
-    let mut pointer: *mut c_void = std::ptr::null_mut();
-    let mut length = 0u32;
-    let translation = wide(r"\VarFileInfo\Translation");
-    // SAFETY: as in `query`.
-    let found = unsafe {
-        VerQueryValueW(
-            block.as_ptr().cast(),
-            PCWSTR(translation.as_ptr()),
-            &mut pointer,
-            &mut length,
-        )
-    };
-    if found.as_bool() && !pointer.is_null() && length >= 4 {
-        // SAFETY: the translation table is an array of (language, code page) u16 pairs.
-        let pairs = unsafe { std::slice::from_raw_parts(pointer.cast::<u16>(), (length / 2) as usize) };
-        for pair in pairs.as_chunks::<2>().0.iter().take(4) {
-            codes.push(format!("{:04x}{:04x}", pair[0], pair[1]));
-        }
-    }
-    codes.extend(["040904b0".to_string(), "040904e4".to_string(), "000004b0".to_string()]);
-    let field = |name: &str| {
-        codes
-            .iter()
-            .find_map(|code| query(&block, &format!(r"\StringFileInfo\{code}\{name}")))
-            .unwrap_or_default()
-    };
-    (field("CompanyName"), field("FileDescription"))
 }
 
 #[cfg(test)]
@@ -1042,9 +974,8 @@ mod tests {
 
     /// Creates a shortcut for the folder test (test-only; Vigil never writes shortcuts).
     fn write_shortcut(path: &Path, target: &Path, arguments: &str) -> bool {
-        // SAFETY: COM for this test thread, balanced below.
-        let initialized = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
-        let made = (|| -> Option<()> {
+        let _com = Com::apartment();
+        (|| -> Option<()> {
             // SAFETY: creates the in-process Shell Link object.
             let link: IShellLinkW = unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER) }.ok()?;
             let target = wide(&target.display().to_string());
@@ -1060,11 +991,6 @@ mod tests {
             unsafe { file.Save(PCWSTR(name.as_ptr()), true) }.ok()?;
             Some(())
         })()
-        .is_some();
-        if initialized {
-            // SAFETY: balances the CoInitializeEx above.
-            unsafe { CoUninitialize() };
-        }
-        made
+        .is_some()
     }
 }

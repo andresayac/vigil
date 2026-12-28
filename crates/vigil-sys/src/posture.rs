@@ -8,12 +8,10 @@
 //! it (`fixes`); the app offers only those, checked again against a fresh read.
 
 use std::collections::BTreeMap;
-use std::sync::mpsc;
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use windows::Win32::Foundation::TBS_E_TPM_NOT_FOUND;
-use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::Services::{
     CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatus, SC_HANDLE, SC_MANAGER_CONNECT,
     SERVICE_QUERY_STATUS, SERVICE_STATUS, SERVICE_STOPPED,
@@ -22,8 +20,10 @@ use windows::Win32::System::SystemInformation::{FIRMWARE_TYPE, FirmwareTypeBios,
 use windows::Win32::System::TpmBaseServices::{TBS_SUCCESS, TPM_DEVICE_INFO, Tbsi_GetDeviceInfo};
 use windows::core::{HSTRING, PCWSTR};
 
-use crate::defender::{self, Row, Val};
+use crate::defender;
 use crate::util::{hkcu_dword, hklm_dword, hklm_string, now_unix_ms};
+use crate::wmi::{self, Row, Val};
+use crate::worker::{Com, background};
 
 const DAY_MS: i64 = 24 * 3600 * 1000;
 /// How long the slow parts (WMI, Defender, the event log) may take.
@@ -35,7 +35,7 @@ pub const BUILD_22H2: u32 = 22_621;
 // ------------------------------------------------------------------------------ model
 
 /// Everything the Security posture page shows.
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Posture {
     pub checks: Vec<Check>,
@@ -50,7 +50,7 @@ pub struct Posture {
 }
 
 /// One recommended setting.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Check {
     /// "secure_boot", "tpm", "memory_integrity", "credential_guard", "lsa", "driver_blocklist",
@@ -80,7 +80,7 @@ pub struct Check {
 
 /// "N of M recommended settings are on". Each setting counts its weight; partly on counts half.
 /// Settings that do not apply or could not be read are left out.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Score {
     pub on: u32,
@@ -93,7 +93,7 @@ pub struct Score {
 }
 
 /// A drive BitLocker reports.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Volume {
     /// "C:"; may be empty for a drive without a letter.
@@ -661,15 +661,6 @@ pub fn read(elevated: bool) -> Posture {
     evaluate(&read_raw(elevated))
 }
 
-/// Starts `work` on its own thread; the receiver gets its result.
-fn background<T: Send + 'static>(name: &str, work: impl FnOnce() -> T + Send + 'static) -> mpsc::Receiver<T> {
-    let (tx, rx) = mpsc::channel();
-    let _ = std::thread::Builder::new().name(name.to_string()).spawn(move || {
-        let _ = tx.send(work());
-    });
-    rx
-}
-
 /// Every value, the slow ones (WMI, Defender, the event log) on their own threads.
 pub fn read_raw(elevated: bool) -> Raw {
     let wmi = background("vigil-posture-wmi", move || read_wmi(elevated));
@@ -915,56 +906,42 @@ pub fn feature_from(rows: &[Row]) -> Option<u32> {
     rows.first().map_or(Some(3), |row| row_int(row, "InstallState"))
 }
 
-/// Runs `work` with COM initialized for the calling worker thread.
-fn with_com<T>(work: impl FnOnce() -> T) -> T {
-    // SAFETY: COM for this worker thread only; balanced below when it succeeded.
-    let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
-    let out = work();
-    if initialized {
-        // SAFETY: balances the successful CoInitializeEx above; `work` released its interfaces.
-        unsafe { CoUninitialize() };
-    }
-    out
-}
-
 /// Device Guard and, with administrator rights, BitLocker's drives. BitLocker's namespace refuses
 /// standard users only after several seconds, so it is not asked then.
 fn read_wmi(elevated: bool) -> WmiRaw {
-    with_com(|| {
-        let mut out = WmiRaw::default();
-        if let Ok(services) = defender::connect(r"ROOT\Microsoft\Windows\DeviceGuard") {
-            out.device_guard = defender::query(
-                &services,
-                "Win32_DeviceGuard",
-                &["SecurityServicesConfigured", "SecurityServicesRunning"],
-                1,
-            )
-            .ok()
-            .and_then(|rows| rows.first().map(device_guard_from));
-        }
-        if elevated && let Ok(services) = defender::connect(r"ROOT\CIMV2\Security\MicrosoftVolumeEncryption") {
-            out.volumes = defender::query(
-                &services,
-                "Win32_EncryptableVolume",
-                &["DriveLetter", "VolumeType", "ProtectionStatus", "ConversionStatus"],
-                64,
-            )
-            .ok()
-            .map(|rows| rows.iter().map(volume_from).collect());
-        }
-        out
-    })
+    let _com = Com::multithreaded();
+    let mut out = WmiRaw::default();
+    if let Ok(services) = wmi::connect(r"ROOT\Microsoft\Windows\DeviceGuard") {
+        out.device_guard = wmi::query(
+            &services,
+            "Win32_DeviceGuard",
+            &["SecurityServicesConfigured", "SecurityServicesRunning"],
+            1,
+        )
+        .ok()
+        .and_then(|rows| rows.first().map(device_guard_from));
+    }
+    if elevated && let Ok(services) = wmi::connect(r"ROOT\CIMV2\Security\MicrosoftVolumeEncryption") {
+        out.volumes = wmi::query(
+            &services,
+            "Win32_EncryptableVolume",
+            &["DriveLetter", "VolumeType", "ProtectionStatus", "ConversionStatus"],
+            64,
+        )
+        .ok()
+        .map(|rows| rows.iter().map(volume_from).collect());
+    }
+    out
 }
 
 /// The install state of one optional feature (`None`: unknown). One query per name: the provider
 /// looks a single name up in under a second, while "OR" makes it enumerate every feature.
 fn feature_state(name: &'static str) -> Option<u32> {
-    with_com(|| {
-        let services = defender::connect(r"ROOT\CIMV2").ok()?;
-        let class = format!("Win32_OptionalFeature WHERE Name='{name}'");
-        let rows = defender::query(&services, &class, &["Name", "InstallState"], 1).ok()?;
-        feature_from(&rows)
-    })
+    let _com = Com::multithreaded();
+    let services = wmi::connect(r"ROOT\CIMV2").ok()?;
+    let class = format!("Win32_OptionalFeature WHERE Name='{name}'");
+    let rows = wmi::query(&services, &class, &["Name", "InstallState"], 1).ok()?;
+    feature_from(&rows)
 }
 
 #[cfg(test)]

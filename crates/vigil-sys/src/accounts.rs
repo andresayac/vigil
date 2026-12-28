@@ -7,8 +7,9 @@
 //! recognized by their RID (500, 501) for the same reason; they can also be renamed.
 
 use std::path::PathBuf;
+use vigil_i18n::tr;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
 use windows::Win32::NetworkManagement::NetManagement::{
     FILTER_NORMAL_ACCOUNT, LOCALGROUP_MEMBERS_INFO_2, MAX_PREFERRED_LENGTH, NERR_Success, NETSETUP_JOIN_STATUS,
@@ -36,7 +37,7 @@ pub const ADMINISTRATORS: &str = "S-1-5-32-544";
 pub const REMOTE_DESKTOP_USERS: &str = "S-1-5-32-555";
 
 /// A local account of this computer.
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalAccount {
     pub sid: String,
@@ -75,7 +76,7 @@ pub struct LocalAccount {
 }
 
 /// A member of a local group.
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupMember {
     pub sid: String,
@@ -92,7 +93,7 @@ pub struct GroupMember {
 }
 
 /// A local group read by its well-known SID.
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Group {
     pub sid: String,
@@ -104,7 +105,7 @@ pub struct Group {
 }
 
 /// A session on this computer (console or Remote Desktop).
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
     pub id: u32,
@@ -126,7 +127,7 @@ pub struct Session {
 }
 
 /// Accounts, groups and sessions, read now.
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     /// The computer's own SID (local accounts are this plus a RID).
@@ -435,7 +436,7 @@ fn read_accounts() -> Result<Vec<LocalAccount>, String> {
     };
     let buffer = NetBuffer(buffer);
     if status != NERR_Success || buffer.0.is_null() {
-        return Err(format!("could not list the local accounts (error {status})"));
+        return Err(tr!("could not list the local accounts (error {0})", status));
     }
     // SAFETY: on success the buffer holds `read` USER_INFO_0 entries.
     let names: Vec<String> = unsafe { std::slice::from_raw_parts(buffer.0.cast::<USER_INFO_0>(), read as usize) }
@@ -529,7 +530,7 @@ fn read_group(sid: &str) -> Group {
         ..Group::default()
     };
     let Some(name) = group_name(sid) else {
-        group.error = format!("the group {sid} does not exist");
+        group.error = tr!("the group {0} does not exist", sid);
         return group;
     };
     group.name = name.clone();
@@ -551,7 +552,7 @@ fn read_group(sid: &str) -> Group {
     };
     let buffer = NetBuffer(buffer);
     if status != NERR_Success {
-        group.error = format!("could not read the members of {} (error {status})", group.name);
+        group.error = tr!("could not read the members of {0} (error {1})", group.name, status);
         return group;
     }
     if buffer.0.is_null() {
@@ -639,7 +640,7 @@ fn read_sessions(current: u32) -> Result<Vec<Session>, String> {
     let mut count = 0u32;
     // SAFETY: `list` receives an array of `count` WTS_SESSION_INFOW freed with WTSFreeMemory.
     unsafe { WTSEnumerateSessionsW(None, 0, 1, &mut list, &mut count) }
-        .map_err(|e| format!("could not list the sessions: {}", e.message()))?;
+        .map_err(|e| tr!("could not list the sessions: {0}", e.message()))?;
     let _owned = WtsBuffer(PWSTR(list.cast()), 0);
     if list.is_null() {
         return Ok(Vec::new());

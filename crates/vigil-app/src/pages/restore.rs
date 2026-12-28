@@ -13,11 +13,12 @@ use gpui_kit::{
 use serde_json::{Value, json};
 use vigil_core::state::AppState;
 
-use crate::app::Ctx;
+use crate::app::{Ctx, Focus};
 use crate::data::{self, Src};
 use crate::format::{num, size};
 use crate::i18n::{t, tf, tn};
 use crate::icons;
+use crate::pages::Page;
 use crate::pages::common::{self, Acting, Acts, when_ms};
 use crate::theme::{Tokens, tokens};
 use crate::ui;
@@ -62,21 +63,29 @@ fn kind_text(kind: &str) -> String {
     }
 }
 
-impl RestorePage {
-    pub fn new(ctx: Ctx, window: &mut Window, cx: &mut Context<Self>) -> Self {
+impl Page for RestorePage {
+    fn build(ctx: Ctx, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let description = cx.new(|cx| InputState::new(window, cx).placeholder(t("restore.descriptionHint")));
-        let mut page = Self {
+        Self {
             ctx,
             data: None,
             loading: false,
             error: None,
             description,
             acting: Acting::default(),
-        };
-        page.load(cx);
-        page
+        }
     }
 
+    fn opened(&mut self, _: Option<Focus>, _: &mut Window, cx: &mut Context<Self>) {
+        self.load(cx);
+    }
+
+    fn closed(&mut self, _: &mut Context<Self>) {
+        self.acting.seen();
+    }
+}
+
+impl RestorePage {
     fn load(&mut self, cx: &mut Context<Self>) {
         self.loading = true;
         let core = self.ctx.core.clone();
@@ -242,38 +251,32 @@ impl RestorePage {
             return panel.child(kit::faint(t("restore.pointsNone"), tk));
         }
         for (i, p) in points.iter().enumerate() {
+            let when = match p.i("createdMs") {
+                ms if ms > 0 => when_ms(ms),
+                _ => "—".to_string(),
+            };
+            // The name gets the whole width: Windows and other programs write long ones.
             panel = panel.child(
                 div()
                     .flex()
                     .gap_3()
                     .items_center()
                     .text_size(px(13.))
-                    .py(px(3.))
+                    .py(px(4.))
+                    .when(i > 0, |this| this.border_t_1().border_color(tk.rule))
                     .child(
                         div()
-                            .w(px(140.))
-                            .flex_none()
-                            .text_color(tk.ink3)
-                            .child(if p.i("createdMs") > 0 {
-                                when_ms(p.i("createdMs"))
-                            } else {
-                                "—".to_string()
-                            }),
+                            .flex_1()
+                            .min_w_0()
+                            .child(kit::sel(
+                                ElementId::NamedInteger("rp-point".into(), i as u64),
+                                p.s("description").to_string(),
+                            ))
+                            .child(kit::faint(format!("{when} · {}", kind_text(p.s("kind"))), tk)),
                     )
-                    .child(div().flex_1().min_w_0().child(kit::sel(
-                        ElementId::NamedInteger("rp-point".into(), i as u64),
-                        p.s("description").to_string(),
-                    )))
                     .when(p.b("vigil"), |this| {
                         this.child(kit::badge(t("restore.byVigil"), Some(tk.accent), tk))
-                    })
-                    .child(
-                        div()
-                            .w(px(170.))
-                            .flex_none()
-                            .text_color(tk.ink2)
-                            .child(kind_text(p.s("kind"))),
-                    ),
+                    }),
             );
         }
         panel.child(kit::faint(t("restore.neverDeleted"), tk))
@@ -290,7 +293,7 @@ impl Render for RestorePage {
         head = head.child(
             ui::CommandBar::new("rp-bar")
                 .cmd(
-                    ui::cmd("rp-rstrui", icons::page("restore"), t("restore.openRestore"))
+                    ui::cmd("rp-rstrui", crate::nav::glyph("restore"), t("restore.openRestore"))
                         .on_click(cx.listener(|this, _, window, cx| this.tool("rstrui.exe", window, cx))),
                 )
                 .cmd(

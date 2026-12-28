@@ -8,25 +8,24 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::mpsc;
 use std::time::Duration;
+use vigil_i18n::tr;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use windows::Win32::NetworkManagement::WindowsFirewall::{
     INetFwPolicy2, INetFwRule, INetFwRule2, NET_FW_ACTION, NET_FW_ACTION_ALLOW, NET_FW_PROFILE_TYPE2,
     NET_FW_PROFILE2_DOMAIN, NET_FW_PROFILE2_PRIVATE, NET_FW_PROFILE2_PUBLIC, NET_FW_RULE_DIR_OUT, NetFwPolicy2,
 };
-use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize, IDispatch,
-};
-use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IDispatch};
 use windows::Win32::System::Ole::IEnumVARIANT;
 use windows::Win32::System::Variant::{VARIANT, VT_DISPATCH, VT_UNKNOWN, VariantClear};
 use windows::Win32::UI::Shell::SHLoadIndirectString;
-use windows::core::{BSTR, HSTRING, Interface, PCWSTR};
+use windows::core::{BSTR, Interface, PCWSTR};
 
 use crate::SysError;
+use crate::folders::Folders;
 use crate::util::{from_wide, wide};
+use crate::worker::{self, Com, NoAnswer};
 
 /// The description `firewall.block` gives the rules it creates.
 pub const VIGIL_DESCRIPTION: &str = "Created by Vigil";
@@ -51,7 +50,7 @@ const PROTOCOL_ICMPV6: i32 = 58;
 const PROTOCOL_TCP: i32 = 6;
 const PROTOCOL_UDP: i32 = 17;
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct FirewallProfile {
     /// "domain", "private" or "public".
@@ -67,7 +66,7 @@ pub struct FirewallProfile {
 }
 
 /// One reason a rule deserves a look.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct RuleFlag {
     /// "open_public", "remote_access", "writable_program" or "missing_program".
@@ -119,8 +118,9 @@ impl RuleIdent {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+#[serde(bound(deserialize = "'de: 'static"))]
 pub struct FirewallRule {
     /// Identifies the rule in requests (see `RuleIdent::key`).
     pub key: String,
@@ -173,7 +173,7 @@ pub struct Firewall {
     pub rules: Vec<FirewallRule>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
     pub total: usize,
@@ -297,85 +297,6 @@ pub fn assign_keys(rules: &mut [FirewallRule]) {
 
 // ------------------------------------------------------------------------------ analysis
 
-/// Folders a standard user can write to, for the "program in a user-writable folder" flag.
-#[derive(Debug, Clone, Default)]
-pub struct Folders {
-    writable: Vec<String>,
-    protected: Vec<String>,
-}
-
-impl Folders {
-    /// `writable` and `protected` are folder paths; a path is writable when the longest folder
-    /// that contains it is a writable one (so `C:\Windows\Temp` stays writable inside the
-    /// protected `C:\Windows`).
-    pub fn new(writable: &[&str], protected: &[&str]) -> Self {
-        let clean = |dirs: &[&str]| {
-            dirs.iter()
-                .map(|d| d.trim().trim_end_matches('\\').to_lowercase())
-                .filter(|d| !d.is_empty())
-                .collect()
-        };
-        Self {
-            writable: clean(writable),
-            protected: clean(protected),
-        }
-    }
-
-    /// The profile folders, ProgramData, temp folders and `C:\Users` are writable; Windows, the
-    /// Program Files folders and `ProgramData\Microsoft` are not.
-    pub fn from_env() -> Self {
-        let var = |name: &str| std::env::var(name).unwrap_or_default();
-        let drive = {
-            let d = var("SystemDrive");
-            if d.is_empty() { "C:".to_string() } else { d }
-        };
-        let root = {
-            let r = crate::paths::windows_dir().display().to_string();
-            if r.is_empty() { format!(r"{drive}\Windows") } else { r }
-        };
-        // System folders from Windows, not the environment (which the user controls).
-        let text = |p: std::path::PathBuf| p.display().to_string();
-        let program_data = text(crate::paths::program_data());
-        let writable = [
-            crate::paths::profile().map(text).unwrap_or_default(),
-            var("TEMP"),
-            var("TMP"),
-            program_data.clone(),
-            format!(r"{drive}\Users"),
-            format!(r"{root}\Temp"),
-        ];
-        let protected = [
-            root,
-            text(crate::paths::program_files()),
-            text(crate::paths::program_files_x86()),
-            text(crate::paths::program_files()),
-            if program_data.is_empty() {
-                String::new()
-            } else {
-                format!(r"{program_data}\Microsoft")
-            },
-        ];
-        let writable: Vec<&str> = writable.iter().map(String::as_str).collect();
-        let protected: Vec<&str> = protected.iter().map(String::as_str).collect();
-        Self::new(&writable, &protected)
-    }
-
-    pub fn user_writable(&self, path: &str) -> bool {
-        let path = path.trim().to_lowercase();
-        let longest = |dirs: &[String]| {
-            dirs.iter()
-                .filter(|d| path.starts_with(&format!("{d}\\")))
-                .map(String::len)
-                .max()
-        };
-        match (longest(&self.writable), longest(&self.protected)) {
-            (Some(writable), Some(protected)) => writable > protected,
-            (Some(_), None) => true,
-            _ => false,
-        }
-    }
-}
-
 /// Why an enabled rule deserves a look:
 /// * `open_public`: an inbound allow rule for public networks that accepts any remote address for
 ///   every program (Windows' own rule groups, Store apps, which are confined to their package, and
@@ -455,51 +376,58 @@ pub fn summarize(rules: &[FirewallRule]) -> Summary {
 
 /// The profiles and every rule (with flags), read on a worker thread; gives up after `timeout`.
 pub fn read(timeout: Duration) -> Result<Firewall, SysError> {
-    let (tx, rx) = mpsc::channel();
-    std::thread::Builder::new()
-        .name("vigil-firewall".into())
-        .spawn(move || {
-            let _ = tx.send(read_now());
-        })
-        .map_err(|e| SysError::new(format!("reading the firewall rules: {e}"), 0))?;
-    let mut firewall = rx
-        .recv_timeout(timeout)
-        .map_err(|_| SysError::new("reading the firewall rules took too long", 0))??;
-    analyze(&mut firewall, &Folders::from_env());
+    let mut firewall = in_time(timeout, read_now)?;
+    analyze(&mut firewall, &Folders::live());
     Ok(firewall)
 }
 
-/// Balances a successful `CoInitializeEx` when dropped.
-struct ComScope(bool);
+/// The three profiles alone, without the rules.
+pub fn profiles(timeout: Duration) -> Result<Vec<FirewallProfile>, SysError> {
+    in_time(timeout, || {
+        let _com = Com::multithreaded();
+        Ok(read_profiles(&open_policy()?))
+    })
+}
 
-impl Drop for ComScope {
-    fn drop(&mut self) {
-        if self.0 {
-            // SAFETY: balances the successful CoInitializeEx on this thread.
-            unsafe { CoUninitialize() };
-        }
-    }
+fn in_time<T: Send + 'static>(
+    timeout: Duration,
+    work: impl FnOnce() -> Result<T, SysError> + Send + 'static,
+) -> Result<T, SysError> {
+    worker::run("vigil-firewall", timeout, work).map_err(|error| {
+        let problem = match error {
+            NoAnswer::NotStarted(e) => tr!("reading the firewall rules: {0}", e),
+            _ => tr!("reading the firewall rules took too long"),
+        };
+        SysError::new(problem, 0)
+    })?
+}
+
+fn open_policy() -> Result<INetFwPolicy2, SysError> {
+    // SAFETY: plain COM activation of the in-process firewall policy object.
+    unsafe { CoCreateInstance(&NetFwPolicy2, None, CLSCTX_INPROC_SERVER) }
+        .map_err(|e| SysError::from_windows(&tr!("opening the firewall settings"), &e))
 }
 
 fn read_now() -> Result<Firewall, SysError> {
-    // SAFETY: initializes COM for this worker thread; ComScope uninitializes it last.
-    let _com = ComScope(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok());
-    // SAFETY: plain COM activation of the in-process firewall policy object.
-    let policy: INetFwPolicy2 = unsafe { CoCreateInstance(&NetFwPolicy2, None, CLSCTX_INPROC_SERVER) }
-        .map_err(|e| SysError::from_windows("opening the firewall settings", &e))?;
+    let _com = Com::multithreaded();
+    let policy = open_policy()?;
+    let profiles = read_profiles(&policy);
+    let mut rules = read_rules(&policy)?;
+    assign_keys(&mut rules);
+    Ok(Firewall { profiles, rules })
+}
+
+fn read_profiles(policy: &INetFwPolicy2) -> Vec<FirewallProfile> {
     // SAFETY: COM property reads on a live object.
     let current = unsafe { policy.CurrentProfileTypes() }.unwrap_or(0);
-    let profiles = [
+    [
         (NET_FW_PROFILE2_DOMAIN, "domain"),
         (NET_FW_PROFILE2_PRIVATE, "private"),
         (NET_FW_PROFILE2_PUBLIC, "public"),
     ]
     .iter()
-    .map(|(kind, name)| read_profile(&policy, *kind, name, current))
-    .collect();
-    let mut rules = read_rules(&policy)?;
-    assign_keys(&mut rules);
-    Ok(Firewall { profiles, rules })
+    .map(|(kind, name)| read_profile(policy, *kind, name, current))
+    .collect()
 }
 
 fn action_name(action: NET_FW_ACTION) -> String {
@@ -548,7 +476,7 @@ unsafe fn dispatch_of(item: &VARIANT) -> Option<IDispatch> {
 }
 
 fn read_rules(policy: &INetFwPolicy2) -> Result<Vec<FirewallRule>, SysError> {
-    let failed = |e: windows::core::Error| SysError::from_windows("reading the firewall rules", &e);
+    let failed = |e: windows::core::Error| SysError::from_windows(&tr!("reading the firewall rules"), &e);
     // SAFETY: COM calls on live objects; each VARIANT the enumerator fills is cleared after use.
     unsafe {
         let rules = policy.Rules().map_err(failed)?;
@@ -624,22 +552,9 @@ fn indirect(raw: &str) -> Option<String> {
 }
 
 fn expand(text: &str) -> String {
-    if !text.contains('%') {
-        return text.to_string();
-    }
-    let source = HSTRING::from(text);
-    // SAFETY: a size query (no buffer).
-    let needed = unsafe { ExpandEnvironmentStringsW(&source, None) };
-    if needed == 0 {
-        return text.to_string();
-    }
-    let mut buffer = vec![0u16; needed as usize];
-    // SAFETY: the buffer has the size the first call asked for.
-    let written = unsafe { ExpandEnvironmentStringsW(&source, Some(&mut buffer)) };
-    if written == 0 || written as usize > buffer.len() {
-        return text.to_string();
-    }
-    from_wide(&buffer)
+    // Expanded with Windows' own folders, never the process environment (which the user's own
+    // environment, HKCU\Environment, can change): see `paths::known_variables`.
+    crate::paths::expand_known(text).0
 }
 
 fn read_rule(rule: &INetFwRule, strings: &mut Strings) -> FirewallRule {
@@ -786,18 +701,6 @@ mod tests {
         assert!(!ports_include("", 22));
         assert!(!ports_include("RPC", 22));
         assert!(!ports_include("2200-x", 2201));
-    }
-
-    #[test]
-    fn writable_folders_follow_the_longest_match() {
-        let f = folders();
-        assert!(f.user_writable(r"C:\Users\jdoe\AppData\Roaming\Tool\tool.exe"));
-        assert!(f.user_writable(r"c:\programdata\updater\up.exe"));
-        assert!(f.user_writable(r"C:\Windows\Temp\x.exe"));
-        assert!(!f.user_writable(r"C:\Windows\System32\svchost.exe"));
-        assert!(!f.user_writable(r"C:\ProgramData\Microsoft\Windows Defender\MsMpEng.exe"));
-        assert!(!f.user_writable(r"C:\Program Files\App\app.exe"));
-        assert!(!f.user_writable(r"D:\Games\game.exe"));
     }
 
     #[test]

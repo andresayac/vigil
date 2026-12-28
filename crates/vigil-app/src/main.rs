@@ -10,7 +10,7 @@
 //! - `--no-elevate`: start in read-only mode without asking for administrator rights;
 //! - `--elevate`: ask for them in a debug build too (release builds ask unless `--no-elevate`);
 //! - `--after PID`: wait (at most 15 s) for that copy to end first ("Restart as administrator");
-//! - `--demo` (with `--item ID`, `--size WxH`, `--dialog settings|scan|run` for previews):
+//! - `--demo` (with `--item ID`, `--size WxH`, `--dialog settings[=section]|scan|run` for previews):
 //!   fictitious data; reads nothing, changes nothing, no tray, no watch.
 //!
 //! `vigil scan | list | ports | services | programs | reliability | mcp | --help` run in the
@@ -35,6 +35,7 @@ mod groups;
 mod i18n;
 mod icons;
 mod live;
+mod nav;
 mod pages;
 mod palette;
 mod platform;
@@ -131,10 +132,12 @@ fn main() {
     }
 
     let page = arg(&args, "--page")
-        .and_then(|p| shell::PAGES.iter().map(|(key, _)| *key).find(|key| *key == p))
-        .unwrap_or("overview");
-    let focus_pid = arg(&args, "--pid").and_then(|pid| pid.parse::<u32>().ok());
-    let focus_item = arg(&args, "--item").map(|s| s.to_string());
+        .and_then(|p| nav::page(&p))
+        .unwrap_or_else(nav::home);
+    let focus = arg(&args, "--pid")
+        .and_then(|pid| pid.parse::<u32>().ok())
+        .map(app::Focus::Process)
+        .or_else(|| arg(&args, "--item").map(|id| app::Focus::Item(id.to_string())));
     let dialog = arg(&args, "--dialog").map(|s| s.to_string());
 
     // "Restart as administrator" names the copy it replaces: wait until that one is gone, so its
@@ -153,16 +156,11 @@ fn main() {
         None
     } else {
         match vigil_core::state::AppState::new() {
-            Ok(state) => {
-                // The actions that live outside the engine (cleanup, Vigil's own start at sign-in).
-                vigil_core::storage_ops::register_all();
-                vigil_core::autostart::register_all();
-                Some(Arc::new(state))
-            }
+            Ok(state) => Some(Arc::new(state)),
             Err(error) => {
                 vigil_core::confirm::tell(
                     windows::Win32::Foundation::HWND(std::ptr::null_mut()),
-                    "Vigil could not prepare its data folder",
+                    &vigil_i18n::tr!("Vigil could not prepare its data folder"),
                     &error,
                 );
                 std::process::exit(1);
@@ -242,8 +240,7 @@ fn main() {
         };
         let start = shell::Options {
             page,
-            focus_pid,
-            focus_item,
+            focus,
             dialog,
             demo,
             choice,

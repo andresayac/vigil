@@ -20,7 +20,6 @@ use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject,
     GetDIBits, GetObjectW, HBITMAP, HGDIOBJ,
 };
-use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
 use windows::Win32::UI::Shell::{ExtractIconExW, SHLoadIndirectString};
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyIcon, EnumChildWindows, EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetIconInfo, GetWindow,
@@ -29,6 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, PCWSTR};
 
 use crate::util::{from_wide, wide};
+use crate::version::VersionInfo;
 
 static DESCRIPTIONS: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static ICONS: LazyLock<Mutex<HashMap<String, Option<String>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -129,64 +129,6 @@ pub fn window_pids() -> HashSet<u32> {
 
 // --------------------------------------------------------------------------- file description
 
-fn query_string(block: &[u8], query: &str) -> Option<String> {
-    let mut pointer: *mut c_void = std::ptr::null_mut();
-    let mut length = 0u32;
-    let query = wide(query);
-    // SAFETY: `block` holds a version resource read by GetFileVersionInfoW; the out pointers are valid.
-    let found = unsafe { VerQueryValueW(block.as_ptr().cast(), PCWSTR(query.as_ptr()), &mut pointer, &mut length) };
-    if !found.as_bool() || pointer.is_null() || length == 0 {
-        return None;
-    }
-    // SAFETY: VerQueryValueW points inside `block` at `length` UTF-16 units (terminator included).
-    let units = unsafe { std::slice::from_raw_parts(pointer.cast::<u16>(), length as usize) };
-    let text = from_wide(units).trim().to_string();
-    (!text.is_empty()).then_some(text)
-}
-
-fn read_description(path: &str) -> Option<String> {
-    version_string(path, "FileDescription")
-}
-
-/// A string of a file's version resource (`FileDescription`, `OriginalFilename`…), from the first
-/// translation it declares or the usual US English / Unicode fallbacks.
-pub(crate) fn version_string(path: &str, field: &str) -> Option<String> {
-    let name = wide(path);
-    // SAFETY: `name` is NUL-terminated.
-    let size = unsafe { GetFileVersionInfoSizeW(PCWSTR(name.as_ptr()), None) };
-    if size == 0 || size > 4 * 1024 * 1024 {
-        return None;
-    }
-    let mut block = vec![0u8; size as usize];
-    // SAFETY: `block` is writable for `size` bytes.
-    unsafe { GetFileVersionInfoW(PCWSTR(name.as_ptr()), None, size, block.as_mut_ptr().cast()) }.ok()?;
-    // The first translation the file declares, then the usual US English / Unicode fallback.
-    let mut pointer: *mut c_void = std::ptr::null_mut();
-    let mut length = 0u32;
-    let translation = wide(r"\VarFileInfo\Translation");
-    let mut codes: Vec<String> = Vec::new();
-    // SAFETY: as in `query_string`.
-    let found = unsafe {
-        VerQueryValueW(
-            block.as_ptr().cast(),
-            PCWSTR(translation.as_ptr()),
-            &mut pointer,
-            &mut length,
-        )
-    };
-    if found.as_bool() && !pointer.is_null() && length >= 4 {
-        // SAFETY: the translation table is an array of (language, code page) u16 pairs.
-        let pairs = unsafe { std::slice::from_raw_parts(pointer.cast::<u16>(), (length / 2) as usize) };
-        for pair in pairs.as_chunks::<2>().0.iter().take(4) {
-            codes.push(format!("{:04x}{:04x}", pair[0], pair[1]));
-        }
-    }
-    codes.extend(["040904b0".to_string(), "040904e4".to_string(), "000004b0".to_string()]);
-    codes
-        .iter()
-        .find_map(|code| query_string(&block, &format!(r"\StringFileInfo\{code}\{field}")))
-}
-
 /// The file description of an executable ("Google Chrome", "Visual Studio Code"), cached per path.
 /// For a Store app, the name its package shows ("Calculator"). None when nothing is known.
 pub fn file_description(path: &str) -> Option<String> {
@@ -199,7 +141,7 @@ pub fn file_description(path: &str) -> Option<String> {
     }
     let found = package_of(path)
         .and_then(|package| package.display_name)
-        .or_else(|| read_description(path))
+        .or_else(|| VersionInfo::read(path)?.text("FileDescription"))
         .unwrap_or_default();
     DESCRIPTIONS
         .lock()

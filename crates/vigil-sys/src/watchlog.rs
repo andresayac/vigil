@@ -2,6 +2,7 @@
 //! the events with given ids recorded after a record number (each log numbers its records in
 //! order). No message is formatted, nothing is changed. Read-only.
 
+use vigil_i18n::tr;
 use windows::Win32::System::EventLog::{
     EVT_HANDLE, EvtNext, EvtQuery, EvtQueryChannelPath, EvtQueryForwardDirection, EvtQueryReverseDirection,
 };
@@ -63,7 +64,7 @@ fn open(log: &str, query: &str, newest_first: bool) -> Result<Handle, SysError> 
         )
     }
     .map(Handle)
-    .map_err(|e| SysError::from_windows(&format!("could not read the {log} log"), &e))
+    .map_err(|e| SysError::from_windows(&tr!("could not read the {0} log", log), &e))
 }
 
 /// Up to `max` rendered events of an open query.

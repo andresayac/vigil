@@ -33,11 +33,14 @@ pub fn init_thread() {
 }
 
 fn start_menu_folders() -> Vec<PathBuf> {
-    ["ProgramData", "APPDATA"]
-        .iter()
-        .filter_map(|name| std::env::var_os(name).filter(|v| !v.is_empty()))
-        .map(|base| PathBuf::from(base).join(r"Microsoft\Windows\Start Menu\Programs"))
-        .collect()
+    [
+        Some(vigil_sys::paths::program_data()),
+        vigil_sys::paths::roaming_app_data(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|base| base.join(r"Microsoft\Windows\Start Menu\Programs"))
+    .collect()
 }
 
 /// The AppUserModelID notifications are sent with.

@@ -82,17 +82,15 @@ pub fn newest_report() -> Option<(Analysis, PathBuf)> {
 
 /// Every saved scan report this user can read, oldest first (the name holds the time).
 pub fn saved_reports() -> Vec<PathBuf> {
-    let mut folders = Vec::new();
-    // The folders come from Windows, not from the environment (which the user controls).
-    folders.push(vigil_sys::paths::program_data().join("Vigil").join("scans"));
-    if let Some(local) = vigil_sys::paths::local_app_data() {
-        folders.push(local.join("Vigil").join("scans"));
-    }
-    if let Some(home) = vigil_sys::paths::profile() {
-        folders.push(home.join("Vigil").join("reports"));
-    }
+    use vigil_sys::paths;
+    let folders = [
+        Some(paths::vigil_data().join("scans")),
+        paths::vigil_local().map(|local| local.join("scans")),
+        paths::vigil_reports(),
+    ];
     let mut reports: Vec<PathBuf> = folders
         .iter()
+        .flatten()
         .filter_map(|dir| std::fs::read_dir(dir).ok())
         .flat_map(|entries| entries.filter_map(|e| e.ok().map(|e| e.path())))
         .filter(|p| {
@@ -455,7 +453,7 @@ pub fn call(ctx: &Context, name: &str, input: &Value) -> Result<Value, String> {
         "get_reliability_summary" => reliability(input),
         "get_updates" => Ok(compact(&to_value(&vigil_sys::updates::read()), 30)),
         "get_power" => Ok(compact(&to_value(&vigil_sys::power::read()), 30)),
-        "list_alerts" => alerts(input),
+        "list_alerts" => alerts(ctx, input),
         "check_file" => check_file(input),
         "get_scan_summary" | "get_related" | "get_process_events" | "get_file_history" => {
             super::context::call(ctx, name, input)
@@ -600,14 +598,6 @@ fn list_processes(input: &Value) -> Result<Value, String> {
     Ok(compact(&json!({"total": total, "items": items}), MAX_LIMIT))
 }
 
-/// A folder a standard user can usually write to (user profile, ProgramData, temp).
-fn user_writable(path: &str) -> bool {
-    let lower = path.to_lowercase();
-    ["\\users\\", "\\programdata\\", "\\temp\\", "\\windows\\temp\\"]
-        .iter()
-        .any(|p| lower.contains(p))
-}
-
 fn inspect_process(input: &Value) -> Result<Value, String> {
     let pid = input
         .get("pid")
@@ -624,27 +614,24 @@ fn inspect_process(input: &Value) -> Result<Value, String> {
     let parent = rows
         .iter()
         .find(|r| r.pid == row.ppid && r.created_ms <= row.created_ms);
-    let signature = (!row.exe.is_empty())
-        .then(|| vigil_actions::verify_signature(Path::new(&row.exe)).ok())
-        .flatten()
-        .map(|s| {
-            pick(
-                &to_value(&s),
-                &[
-                    "sigStatus",
-                    "signer",
-                    "company",
-                    "description",
-                    "version",
-                    "original",
-                    "osBinary",
-                ],
-            )
-        });
+    let signature = (!row.exe.is_empty()).then(|| {
+        pick(
+            &to_value(&vigil_actions::verify_signature(&row.exe)),
+            &[
+                "sigStatus",
+                "signer",
+                "company",
+                "description",
+                "version",
+                "original",
+                "osBinary",
+            ],
+        )
+    });
     let modules: Vec<Value> = match vigil_sys::inspect::modules(pid) {
         Ok(list) => list
             .iter()
-            .filter(|m| user_writable(&m.path))
+            .filter(|m| vigil_sys::folders::user_writable(&m.path))
             .take(30)
             .map(|m| json!({"name": m.name, "path": m.path}))
             .collect(),
@@ -762,7 +749,7 @@ fn list_startup(input: &Value) -> Result<Value, String> {
 }
 
 fn list_tasks(input: &Value) -> Result<Value, String> {
-    let mut list = vigil_sys::tasks::list().map_err(|e| e.to_string())?;
+    let mut list = crate::inspect::scheduled_tasks()?;
     if !arg_bool(input, "include_microsoft") {
         list.retain(|t| !t.microsoft);
     }
@@ -907,17 +894,12 @@ fn reliability(input: &Value) -> Result<Value, String> {
     ))
 }
 
-fn alerts(input: &Value) -> Result<Value, String> {
-    let Some(store) = crate::watch::Store::in_profile() else {
-        return Ok(json!({"items": [], "note": "The background watch has no saved state for this user."}));
-    };
-    if !store.path().exists() {
+fn alerts(ctx: &Context, input: &Value) -> Result<Value, String> {
+    let Some(alerts) = crate::watch::saved_alerts(ctx.elevated) else {
         return Ok(json!({"items": [], "note": "The background watch has not run yet for this user."}));
-    }
-    let file = store.load();
+    };
     let unread = arg_bool(input, "unread_only");
-    let items: Vec<Value> = file
-        .alerts
+    let items: Vec<Value> = alerts
         .iter()
         .filter(|a| !unread || !a.read)
         .take(limit(input))
@@ -1054,26 +1036,24 @@ fn final_local(resolved: &str) -> Option<PathBuf> {
 
 fn check_file(input: &Value) -> Result<Value, String> {
     let (path, metadata) = local_file(arg_str(input, "path"))?;
-    let signature = vigil_actions::verify_signature(&path).ok().map(|s| {
-        pick(
-            &to_value(&s),
-            &[
-                "size",
-                "created",
-                "modified",
-                "company",
-                "description",
-                "product",
-                "version",
-                "original",
-                "sigStatus",
-                "sigType",
-                "signer",
-                "issuer",
-                "osBinary",
-            ],
-        )
-    });
+    let signature = pick(
+        &to_value(&vigil_actions::verify_signature(&path.to_string_lossy())),
+        &[
+            "size",
+            "created",
+            "modified",
+            "company",
+            "description",
+            "product",
+            "version",
+            "original",
+            "sigStatus",
+            "sigType",
+            "signer",
+            "issuer",
+            "osBinary",
+        ],
+    );
     let hash = (metadata.len() <= MAX_HASH_BYTES).then(|| sha256(&path)).flatten();
     Ok(compact(
         &json!({
@@ -1323,24 +1303,15 @@ mod tests {
         let _ = std::fs::create_dir_all(&target);
         std::fs::write(target.join("inner.txt"), b"x").ok();
         let link = dir.join("link");
-        let cmd = PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()))
-            .join(r"System32\cmd.exe");
-        let made = std::process::Command::new(cmd)
-            .args(["/c", "mklink", "/J"])
-            .arg(&link)
-            .arg(&target)
-            .output()
-            .is_ok_and(|o| o.status.success());
-        if made {
-            assert!(local_file(&link.to_string_lossy()).is_err(), "the junction itself");
-            // Through a local junction the file is still on this computer: allowed, with its real path.
-            let (through, _) = local_file(&link.join("inner.txt").to_string_lossy()).expect("local target");
-            assert!(
-                through.to_string_lossy().to_lowercase().contains("target"),
-                "{}",
-                through.display()
-            );
-        }
+        vigil_testkit::junction(&link, &target);
+        assert!(local_file(&link.to_string_lossy()).is_err(), "the junction itself");
+        // Through a local junction the file is still on this computer: allowed, with its real path.
+        let (through, _) = local_file(&link.join("inner.txt").to_string_lossy()).expect("local target");
+        assert!(
+            through.to_string_lossy().to_lowercase().contains("target"),
+            "{}",
+            through.display()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

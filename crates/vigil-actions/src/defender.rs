@@ -15,15 +15,15 @@ use std::rc::Rc;
 use std::sync::{Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::engine::{Builtin, Outcome, run_fn, undo_fn};
+use crate::engine::{OpDef, Outcome};
 use crate::error::{ActionError, Result, fail};
 use crate::params::Params;
 use crate::runner::{first_line, ps_ok, run};
 use crate::store::Store;
-use vigil_i18n::tr;
+use vigil_i18n::{tl, tr};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -86,7 +86,9 @@ fn start_process(args: &[String]) -> Result<Box<dyn ScanProcess>> {
     if !Path::new(program).is_file() {
         return fail(tr!("Microsoft Defender's command-line tool was not found"));
     }
-    let child = Command::new(program)
+    let mut command = Command::new(program);
+    vigil_sys::paths::apply_child_env(&mut command);
+    let child = command
         .args(&args[1..])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -98,7 +100,7 @@ fn start_process(args: &[String]) -> Result<Box<dyn ScanProcess>> {
 }
 
 /// What Vigil knows about the last scan it started.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanStatus {
     /// Counts the scans Vigil started in this session.
@@ -355,20 +357,17 @@ fn op_remove_threats(_p: Params<'_>, _store: &Store, _id: &str) -> Result<Outcom
     )))
 }
 
-pub(crate) fn builtin() -> Vec<Builtin> {
-    vec![
-        ("defender.quick_scan", run_fn(op_quick_scan), None, true),
-        ("defender.cancel_scan", run_fn(op_cancel_scan), None, true),
-        ("defender.offline_scan", run_fn(op_offline_scan), None, false),
-        (
-            "defender.preference_on",
-            run_fn(op_preference_on),
-            Some(undo_fn(undo_preference)),
-            false,
-        ),
-        ("defender.remove_threats", run_fn(op_remove_threats), None, false),
-    ]
-}
+pub(crate) const OPS: &[OpDef] = &[
+    OpDef::new("defender.quick_scan", tl!("Defender quick scan"), op_quick_scan).no_admin(),
+    OpDef::new("defender.cancel_scan", tl!("Stop Defender scan"), op_cancel_scan).no_admin(),
+    OpDef::new("defender.offline_scan", tl!("Defender Offline scan"), op_offline_scan),
+    OpDef::new("defender.preference_on", tl!("Defender setting on"), op_preference_on).undo(undo_preference),
+    OpDef::new(
+        "defender.remove_threats",
+        tl!("Remove active threats"),
+        op_remove_threats,
+    ),
+];
 
 #[cfg(test)]
 mod tests {

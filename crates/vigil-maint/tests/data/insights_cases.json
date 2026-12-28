@@ -216,13 +216,13 @@
     {
      "level": "bad",
      "area": "Storage",
-     "text": "Disk None (Disk D) is at 70 °C.",
+     "text": "Disk ? (Disk D) is at 70 °C.",
      "fix": "Improve airflow around the drive; sustained heat shortens its life."
     },
     {
      "level": "bad",
      "area": "Storage",
-     "text": "Disk None (Disk D) has used 95% of its rated write endurance.",
+     "text": "Disk ? (Disk D) has used 95% of its rated write endurance.",
      "fix": "Back up your files and replace the SSD soon."
     },
     {

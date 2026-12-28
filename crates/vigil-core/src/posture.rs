@@ -173,7 +173,7 @@ mod tests {
             assert_eq!(spec.op, engine_op);
             assert!(spec.admin && spec.reversible && !spec.destructive, "{op}");
             assert!(!spec.explain.is_empty() && spec.params == serde_json::json!({}), "{op}");
-            assert!(vigil_actions::known_ops().contains(&spec.op), "{op} is not registered");
+            assert!(vigil_actions::op(&spec.op).is_some(), "{op} is not registered");
         }
     }
 

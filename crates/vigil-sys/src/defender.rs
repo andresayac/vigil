@@ -10,34 +10,20 @@
 //! below), so the tests feed them recorded rows instead of a real Defender.
 
 use std::collections::HashMap;
-use std::sync::mpsc;
 use std::time::Duration;
+use vigil_i18n::tr;
 
-use serde::Serialize;
-use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoSetProxyBlanket, CoUninitialize,
-    EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, SAFEARRAY,
-};
-use windows::Win32::System::Ole::{SafeArrayGetElement, SafeArrayGetLBound, SafeArrayGetUBound};
-use windows::Win32::System::Variant::{
-    VARIANT, VT_ARRAY, VT_BOOL, VT_BSTR, VT_I1, VT_I2, VT_I4, VT_I8, VT_INT, VT_UI1, VT_UI2, VT_UI4, VT_UI8, VT_UINT,
-    VariantClear,
-};
-use windows::Win32::System::Wmi::{
-    IEnumWbemClassObject, IWbemClassObject, IWbemLocator, IWbemServices, WBEM_FLAG_FORWARD_ONLY,
-    WBEM_FLAG_RETURN_IMMEDIATELY, WbemLocator,
-};
-use windows::core::{BSTR, HSTRING, PCWSTR};
+use serde::{Deserialize, Serialize};
 
 use crate::SysError;
-use crate::firewall::Folders;
+use crate::folders::Folders;
 use crate::startup::expand;
 use crate::util::now_unix_ms;
+use crate::wmi::{Row, boolean, cim_time_ms, connect, int, list, query, query_any, text};
+use crate::worker::{self, Com, NoAnswer};
 
 /// How long one read may take before the page is told Defender did not answer.
 const TIMEOUT: Duration = Duration::from_secs(30);
-/// One WMI enumeration step (milliseconds).
-const STEP_MS: i32 = 15_000;
 const MAX_THREATS: usize = 200;
 const MAX_DETECTIONS: usize = 2000;
 const MAX_RESOURCES: usize = 25;
@@ -51,7 +37,7 @@ const NS_SECURITY_CENTER: &str = r"ROOT\SecurityCenter2";
 // ------------------------------------------------------------------------------ model
 
 /// Everything the Protection page shows.
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Protection {
     /// Defender's WMI classes answered.
@@ -94,7 +80,7 @@ pub struct Protection {
 }
 
 /// A protection switch, as Windows Security shows it.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Switch {
     /// "realtime", "behavior", "tamper", "cloud", "samples", "pua", "network", "cfa".
@@ -103,7 +89,7 @@ pub struct Switch {
     pub state: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanTimes {
     /// Unix ms; 0 when it never ran.
@@ -112,7 +98,7 @@ pub struct ScanTimes {
     pub age_days: Option<u32>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct RunningScan {
     /// "quick" or "full".
@@ -120,7 +106,7 @@ pub struct RunningScan {
     pub start_ms: i64,
 }
 
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AntivirusProduct {
     pub name: String,
@@ -129,7 +115,7 @@ pub struct AntivirusProduct {
 }
 
 /// A threat Defender detected, with its latest detection.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Threat {
     pub id: String,
@@ -162,70 +148,13 @@ pub struct Threat {
 /// A Defender exclusion. `flags`: "drive" (a whole drive or everything), "writable" (a folder any
 /// program can write to, so malware can hide there), "executable" (a program or script file
 /// type), "anyFolder" (a process excluded by name, wherever it runs from).
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Exclusion {
     /// "path", "process" or "extension" (the names `defender.remove_exclusion` takes).
     pub kind: String,
     pub value: String,
     pub flags: Vec<String>,
-}
-
-// ------------------------------------------------------------------------------ WMI values
-
-/// A WMI property value.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Val {
-    Null,
-    Bool(bool),
-    Int(i64),
-    Text(String),
-    List(Vec<String>),
-}
-
-/// One WMI object: property name -> value.
-pub type Row = HashMap<String, Val>;
-
-fn get<'a>(row: &'a Row, name: &str) -> &'a Val {
-    row.get(name).unwrap_or(&Val::Null)
-}
-
-fn text(row: &Row, name: &str) -> String {
-    match get(row, name) {
-        Val::Text(s) => s.trim().to_string(),
-        Val::Int(n) => n.to_string(),
-        Val::Bool(b) => b.to_string(),
-        _ => String::new(),
-    }
-}
-
-fn int(row: &Row, name: &str) -> Option<i64> {
-    match get(row, name) {
-        Val::Int(n) => Some(*n),
-        Val::Bool(b) => Some(i64::from(*b)),
-        Val::Text(s) => s.trim().parse().ok(),
-        _ => None,
-    }
-}
-
-fn boolean(row: &Row, name: &str) -> Option<bool> {
-    match get(row, name) {
-        Val::Bool(b) => Some(*b),
-        Val::Int(n) => Some(*n != 0),
-        _ => None,
-    }
-}
-
-fn list(row: &Row, name: &str) -> Vec<String> {
-    match get(row, name) {
-        Val::List(items) => items
-            .iter()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect(),
-        Val::Text(s) if !s.trim().is_empty() => vec![s.trim().to_string()],
-        _ => Vec::new(),
-    }
 }
 
 /// A day count Defender reports; `u32::MAX` (or -1) means "never".
@@ -236,46 +165,6 @@ fn age(row: &Row, name: &str) -> Option<u32> {
 }
 
 // ------------------------------------------------------------------------------ pure helpers
-
-/// A CIM datetime (`yyyymmddHHMMSS.mmmmmmsUUU`, UUU = minutes from UTC) as Unix ms; 0 when empty
-/// or before 1971 (Defender writes year 1601 for "never").
-pub fn cim_time_ms(text: &str) -> i64 {
-    let t = text.trim();
-    let digits = |range: std::ops::Range<usize>| t.get(range).and_then(|s| s.parse::<i64>().ok());
-    let (Some(year), Some(month), Some(day), Some(hour), Some(minute), Some(second)) = (
-        digits(0..4),
-        digits(4..6),
-        digits(6..8),
-        digits(8..10),
-        digits(10..12),
-        digits(12..14),
-    ) else {
-        return 0;
-    };
-    if year < 1971 || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return 0;
-    }
-    let micros = digits(15..21).unwrap_or(0);
-    let offset = match (t.get(21..22), digits(22..25)) {
-        (Some("-"), Some(m)) => -m,
-        (Some("+"), Some(m)) => m,
-        _ => 0,
-    };
-    let days = days_from_civil(year, month, day);
-    let seconds = days * 86_400 + hour * 3600 + minute * 60 + second - offset * 60;
-    seconds * 1000 + micros / 1000
-}
-
-/// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's algorithm).
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = (month + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
 
 pub fn severity_key(id: i64) -> &'static str {
     match id {
@@ -482,7 +371,7 @@ pub fn assemble(
                 start_ms: s.start_ms,
             });
     } else {
-        out.problem = "Microsoft Defender did not answer".to_string();
+        out.problem = tr!("Microsoft Defender did not answer");
     }
     let pref = preference.cloned().unwrap_or_default();
     let status_row = status.cloned().unwrap_or_default();
@@ -605,25 +494,64 @@ pub fn assemble(
 
 // ------------------------------------------------------------------------------ live read
 
+/// What Defender's own classes and Security Center answered, as they gave it. A part that could not
+/// be read says why.
+pub struct Answers {
+    /// `MSFT_MpComputerStatus`.
+    pub status: Result<Row, String>,
+    /// `MSFT_MpPreference`.
+    pub preference: Result<Row, String>,
+    /// `MSFT_MpThreat` and `MSFT_MpThreatDetection`.
+    pub threats: Result<Vec<Row>, String>,
+    pub detections: Result<Vec<Row>, String>,
+    /// `AntiVirusProduct`, Defender included.
+    pub antivirus: Result<Vec<Row>, String>,
+}
+
+impl Answers {
+    fn none(problem: &str) -> Self {
+        let row = || Err(problem.to_string());
+        let rows = || Err(problem.to_string());
+        Self {
+            status: row(),
+            preference: row(),
+            threats: rows(),
+            detections: rows(),
+            antivirus: rows(),
+        }
+    }
+}
+
+/// Asks Defender and Security Center now, with a time limit.
+pub fn answers() -> Answers {
+    let answer = worker::run("vigil-defender", TIMEOUT, || {
+        let _com = Com::multithreaded();
+        ask()
+    });
+    answer.unwrap_or_else(|error| {
+        Answers::none(&match error {
+            NoAnswer::NotStarted(_) => tr!("could not start reading Microsoft Defender"),
+            _ => tr!("Microsoft Defender did not answer in time"),
+        })
+    })
+}
+
 /// Reads Defender's state now. Never fails as a whole: what could not be read is left out and
 /// `available` / `problem` say why.
 pub fn read() -> Protection {
-    let (tx, rx) = mpsc::channel();
-    let started = std::thread::Builder::new()
-        .name("vigil-defender".into())
-        .spawn(move || {
-            let _ = tx.send(read_all());
-        });
-    if started.is_err() {
-        return unavailable("could not start reading Microsoft Defender");
+    let found = answers();
+    let mut out = assemble(
+        found.status.as_ref().ok(),
+        found.preference.as_ref().ok(),
+        found.threats.as_deref().unwrap_or_default(),
+        found.detections.as_deref().unwrap_or_default(),
+        found.antivirus.as_deref().ok(),
+        &Folders::live(),
+        now_unix_ms(),
+    );
+    if let Err(problem) = found.status {
+        out.problem = problem;
     }
-    rx.recv_timeout(TIMEOUT)
-        .unwrap_or_else(|_| unavailable("Microsoft Defender did not answer in time"))
-}
-
-fn unavailable(problem: &str) -> Protection {
-    let mut out = assemble(None, None, &[], &[], None, &Folders::from_env(), now_unix_ms());
-    out.problem = problem.to_string();
     out
 }
 
@@ -655,7 +583,7 @@ const STATUS_PROPS: [&str; 26] = [
     "QuickScanOverdue",
     "FullScanOverdue",
 ];
-const PREFERENCE_PROPS: [&str; 8] = [
+const PREFERENCE_PROPS: [&str; 18] = [
     "MAPSReporting",
     "SubmitSamplesConsent",
     "PUAProtection",
@@ -664,6 +592,16 @@ const PREFERENCE_PROPS: [&str; 8] = [
     "ExclusionPath",
     "ExclusionProcess",
     "ExclusionExtension",
+    "ExclusionIpAddress",
+    "DisableRealtimeMonitoring",
+    "DisableBehaviorMonitoring",
+    "DisableIOAVProtection",
+    "DisableScriptScanning",
+    "DisableBlockAtFirstSeen",
+    "ThreatIDDefaultAction_Ids",
+    "ThreatIDDefaultAction_Actions",
+    "AttackSurfaceReductionRules_Ids",
+    "AttackSurfaceReductionRules_Actions",
 ];
 const THREAT_PROPS: [&str; 7] = [
     "ThreatID",
@@ -685,225 +623,38 @@ const DETECTION_PROPS: [&str; 7] = [
 ];
 const PRODUCT_PROPS: [&str; 3] = ["displayName", "productState", "pathToSignedProductExe"];
 
-fn read_all() -> Protection {
-    // SAFETY: COM for this worker thread only; balanced below when it succeeded.
-    let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
-    let result = read_wmi();
-    if initialized {
-        // SAFETY: balances the successful CoInitializeEx above; every interface was released.
-        unsafe { CoUninitialize() };
-    }
-    result
-}
-
-fn read_wmi() -> Protection {
-    let folders = Folders::from_env();
-    let now = now_unix_ms();
-    let antivirus = connect(NS_SECURITY_CENTER)
-        .ok()
-        .and_then(|svc| query(&svc, "AntiVirusProduct", &PRODUCT_PROPS, 50).ok());
+fn ask() -> Answers {
+    let said = |error: SysError| error.to_string();
+    let antivirus =
+        connect(NS_SECURITY_CENTER).and_then(|center| query(&center, "AntiVirusProduct", &PRODUCT_PROPS, 50));
     let defender = match connect(NS_DEFENDER) {
-        Ok(svc) => svc,
+        Ok(services) => services,
         Err(error) => {
-            let mut out = assemble(None, None, &[], &[], antivirus.as_deref(), &folders, now);
-            out.problem = error.to_string();
-            return out;
+            return Answers {
+                antivirus: antivirus.map_err(said),
+                ..Answers::none(&error.to_string())
+            };
         }
     };
-    let status = match query(&defender, "MSFT_MpComputerStatus", &STATUS_PROPS, 1) {
-        Ok(rows) if !rows.is_empty() => rows.into_iter().next(),
-        Ok(_) => None,
-        Err(error) => {
-            let mut out = assemble(None, None, &[], &[], antivirus.as_deref(), &folders, now);
-            out.problem = error.to_string();
-            return out;
-        }
+    let one = |rows: Result<Vec<Row>, SysError>| match rows.map(|rows| rows.into_iter().next()) {
+        Ok(Some(row)) => Ok(row),
+        Ok(None) => Err(tr!("Microsoft Defender reported no status")),
+        Err(error) => Err(error.to_string()),
     };
-    let preference = query(&defender, "MSFT_MpPreference", &PREFERENCE_PROPS, 1)
-        .ok()
-        .and_then(|rows| rows.into_iter().next());
-    let threats = query(&defender, "MSFT_MpThreat", &THREAT_PROPS, MAX_THREATS * 4).unwrap_or_default();
-    let detections = query(&defender, "MSFT_MpThreatDetection", &DETECTION_PROPS, MAX_DETECTIONS).unwrap_or_default();
-    let mut out = assemble(
-        status.as_ref(),
-        preference.as_ref(),
-        &threats,
-        &detections,
-        antivirus.as_deref(),
-        &folders,
-        now,
-    );
-    if status.is_none() {
-        out.problem = "Microsoft Defender reported no status".to_string();
+    Answers {
+        status: one(query(&defender, "MSFT_MpComputerStatus", &STATUS_PROPS, 1)),
+        // Older versions of Defender lack some of these.
+        preference: one(query_any(&defender, "MSFT_MpPreference", &PREFERENCE_PROPS, 1)),
+        threats: query(&defender, "MSFT_MpThreat", &THREAT_PROPS, MAX_THREATS * 4).map_err(said),
+        detections: query(&defender, "MSFT_MpThreatDetection", &DETECTION_PROPS, MAX_DETECTIONS).map_err(said),
+        antivirus: antivirus.map_err(said),
     }
-    out
-}
-
-/// Connects to a WMI namespace as the current user (COM must be initialized on this thread).
-pub(crate) fn connect(namespace: &str) -> Result<IWbemServices, SysError> {
-    // SAFETY: creates the in-process WMI locator; released when dropped.
-    let locator: IWbemLocator = unsafe { CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER) }
-        .map_err(|e| SysError::from_windows("WMI is not available", &e))?;
-    // SAFETY: plain call on a valid interface; the BSTRs outlive it. Empty user and password
-    // connect as the current user.
-    let services = unsafe {
-        locator.ConnectServer(
-            &BSTR::from(namespace),
-            &BSTR::new(),
-            &BSTR::new(),
-            &BSTR::new(),
-            0,
-            &BSTR::new(),
-            None,
-        )
-    }
-    .map_err(|e| SysError::from_windows(&format!("could not open {namespace}"), &e))?;
-    // SAFETY: sets the proxy's security on a valid interface (RPC_C_AUTHN_WINNT = 10,
-    // RPC_C_AUTHZ_NONE = 0); a failure leaves the defaults, which work for local reads.
-    let _ = unsafe {
-        CoSetProxyBlanket(
-            &services,
-            10,
-            0,
-            PCWSTR::null(),
-            RPC_C_AUTHN_LEVEL_CALL,
-            RPC_C_IMP_LEVEL_IMPERSONATE,
-            None,
-            EOAC_NONE,
-        )
-    };
-    Ok(services)
-}
-
-/// `SELECT props FROM class` (`class` may end with a `WHERE` clause), at most `max` rows.
-pub(crate) fn query(services: &IWbemServices, class: &str, props: &[&str], max: usize) -> Result<Vec<Row>, SysError> {
-    let wql = format!("SELECT {} FROM {class}", props.join(", "));
-    // SAFETY: plain call on a valid interface; the BSTRs outlive it.
-    let rows: IEnumWbemClassObject = unsafe {
-        services.ExecQuery(
-            &BSTR::from("WQL"),
-            &BSTR::from(wql.as_str()),
-            WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
-            None,
-        )
-    }
-    .map_err(|e| SysError::from_windows(&format!("could not read {class}"), &e))?;
-    let mut out = Vec::new();
-    while out.len() < max {
-        let mut objects: [Option<IWbemClassObject>; 1] = [None];
-        let mut returned = 0u32;
-        // SAFETY: one slot to fill and a valid counter.
-        let hr = unsafe { rows.Next(STEP_MS, &mut objects, &mut returned) };
-        if hr.is_err() && returned == 0 {
-            if out.is_empty() {
-                return Err(SysError::new(format!("could not read {class}"), hr.0));
-            }
-            break;
-        }
-        let Some(object) = objects[0].take().filter(|_| returned > 0) else {
-            break;
-        };
-        let mut row = Row::new();
-        for name in props {
-            row.insert((*name).to_string(), property(&object, name));
-        }
-        out.push(row);
-    }
-    Ok(out)
-}
-
-/// CIM type of unsigned 32-bit integers, which WMI hands over as VT_I4.
-const CIM_UINT32: i32 = 19;
-
-fn property(object: &IWbemClassObject, name: &str) -> Val {
-    let mut value = VARIANT::default();
-    let mut cim_type = 0i32;
-    // SAFETY: valid interface and out pointers; the VARIANT is cleared below.
-    let got = unsafe { object.Get(&HSTRING::from(name), 0, &mut value, Some(&mut cim_type), None) };
-    if got.is_err() {
-        return Val::Null;
-    }
-    // SAFETY: the VARIANT was just filled by WMI; its tag says which member is active.
-    let result = unsafe { convert(&value, cim_type) };
-    // SAFETY: releases what the VARIANT owns (BSTR, SAFEARRAY).
-    let _ = unsafe { VariantClear(&mut value) };
-    result
-}
-
-/// # Safety
-/// `value` must be a VARIANT filled by WMI, whose tag matches its active member.
-unsafe fn convert(value: &VARIANT, cim_type: i32) -> Val {
-    // SAFETY: reading the tag and the member it names (caller's contract).
-    unsafe {
-        let inner = &*value.Anonymous.Anonymous;
-        let data = &inner.Anonymous;
-        match inner.vt {
-            VT_BOOL => Val::Bool(data.boolVal.0 != 0),
-            VT_BSTR => Val::Text(data.bstrVal.to_string()),
-            VT_I4 | VT_INT if cim_type == CIM_UINT32 => Val::Int(i64::from(data.lVal as u32)),
-            VT_I4 | VT_INT => Val::Int(i64::from(data.lVal)),
-            VT_UI4 | VT_UINT => Val::Int(i64::from(data.ulVal)),
-            VT_UI1 => Val::Int(i64::from(data.bVal)),
-            VT_I1 => Val::Int(i64::from(data.cVal)),
-            VT_I2 => Val::Int(i64::from(data.iVal)),
-            VT_UI2 => Val::Int(i64::from(data.uiVal)),
-            VT_I8 => Val::Int(data.llVal),
-            VT_UI8 => Val::Int(i64::try_from(data.ullVal).unwrap_or(i64::MAX)),
-            vt if vt.0 == (VT_ARRAY.0 | VT_BSTR.0) => Val::List(strings(data.parray)),
-            // Arrays of integers (Win32_DeviceGuard's service lists) as their decimal text.
-            vt if vt.0 == (VT_ARRAY.0 | VT_I4.0) || vt.0 == (VT_ARRAY.0 | VT_UI4.0) => Val::List(integers(data.parray)),
-            _ => Val::Null,
-        }
-    }
-}
-
-/// The strings of a one-dimensional SAFEARRAY of BSTR.
-fn strings(array: *mut SAFEARRAY) -> Vec<String> {
-    if array.is_null() {
-        return Vec::new();
-    }
-    // SAFETY: a valid one-dimensional array owned by the VARIANT being read.
-    let (Ok(low), Ok(high)) = (unsafe { SafeArrayGetLBound(array, 1) }, unsafe {
-        SafeArrayGetUBound(array, 1)
-    }) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for index in low..=high.min(low.saturating_add(4096)) {
-        let mut item = BSTR::new();
-        // SAFETY: the index is within the bounds; the element is copied into `item`, which frees it.
-        if unsafe { SafeArrayGetElement(array, &index, (&raw mut item).cast()) }.is_ok() {
-            out.push(item.to_string());
-        }
-    }
-    out
-}
-
-/// The values of a one-dimensional SAFEARRAY of 32-bit integers, as decimal text.
-fn integers(array: *mut SAFEARRAY) -> Vec<String> {
-    if array.is_null() {
-        return Vec::new();
-    }
-    // SAFETY: a valid one-dimensional array owned by the VARIANT being read.
-    let (Ok(low), Ok(high)) = (unsafe { SafeArrayGetLBound(array, 1) }, unsafe {
-        SafeArrayGetUBound(array, 1)
-    }) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for index in low..=high.min(low.saturating_add(4096)) {
-        let mut item = 0i32;
-        // SAFETY: the index is within the bounds; the 4-byte element is copied into `item`.
-        if unsafe { SafeArrayGetElement(array, &index, (&raw mut item).cast()) }.is_ok() {
-            out.push(item.to_string());
-        }
-    }
-    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wmi::Val;
     use serde_json::{Value, json};
 
     fn row(value: Value) -> Row {

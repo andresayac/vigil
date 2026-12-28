@@ -645,7 +645,7 @@ mod cost {
     /// treated as an empty cache.
     #[test]
     fn a_damaged_cache_file_is_an_empty_cache() {
-        use crate::fuzz::{Rng, check};
+        use vigil_testkit::fuzz::{Rng, check};
         let mut rng = Rng::new(29);
         let dir = std::env::temp_dir().join(format!("vigil-fuzz-sigcache-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);

@@ -1,8 +1,6 @@
 //! The dispatcher: runs an action, journals it, and undoes it later from the journal.
 
-use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, LazyLock, RwLock};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -95,57 +93,82 @@ impl Outcome {
     }
 }
 
-/// Runs an operation: (params, store, id of the journal record being written).
-pub type RunFn = Arc<dyn Fn(&Value, &Store, &str) -> Result<Outcome> + Send + Sync>;
+/// Runs an operation: (parameters, store, id of the journal record being written).
+pub(crate) type RunOp = fn(Params<'_>, &Store, &str) -> Result<Outcome>;
 /// Undoes an operation from its undo data; returns the message for the journal.
-pub type UndoFn = Arc<dyn Fn(&Value, &Store) -> Result<String> + Send + Sync>;
+pub(crate) type UndoOp = fn(Params<'_>, &Store) -> Result<String>;
 
-#[derive(Clone)]
-struct OpEntry {
-    run: RunFn,
-    undo: Option<UndoFn>,
-    no_admin: bool,
+/// Everything the engine knows about an operation. Each module lists its own in an `OPS` table: the
+/// handlers, the name History shows and what the rest of Vigil derives from it come from here only.
+pub struct OpDef {
+    /// The id journal records and requests use. Never changes: History undoes old records by it.
+    pub id: &'static str,
+    /// The name History shows (an English template of the catalogs).
+    pub label: &'static str,
+    run: RunOp,
+    undo: Option<UndoOp>,
+    /// A standard user may run it.
+    pub no_admin: bool,
+    /// What it acts on disappears from the system: the watch forgets the item at once, so one that
+    /// comes back is reported.
+    pub removes: bool,
 }
 
-static OPS: LazyLock<RwLock<HashMap<String, OpEntry>>> = LazyLock::new(|| {
-    let mut table = HashMap::new();
-    for (op, run, undo, no_admin) in crate::ops::builtin()
-        .into_iter()
-        .chain(crate::tuning::builtin())
-        .chain(crate::firewall::builtin())
-        .chain(crate::defender::builtin())
-        .chain(crate::programs::builtin())
-        .chain(crate::accounts::builtin())
-        .chain(crate::browser::builtin())
-        .chain(crate::posture::builtin())
-    {
-        table.insert(op.to_string(), OpEntry { run, undo, no_admin });
+impl OpDef {
+    pub(crate) const fn new(id: &'static str, label: &'static str, run: RunOp) -> Self {
+        Self {
+            id,
+            label,
+            run,
+            undo: None,
+            no_admin: false,
+            removes: false,
+        }
     }
-    RwLock::new(table)
-});
 
-fn entry(op: &str) -> Option<OpEntry> {
-    OPS.read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .get(op)
-        .cloned()
+    pub(crate) const fn undo(mut self, undo: UndoOp) -> Self {
+        self.undo = Some(undo);
+        self
+    }
+
+    pub(crate) const fn no_admin(mut self) -> Self {
+        self.no_admin = true;
+        self
+    }
+
+    pub(crate) const fn removes(mut self) -> Self {
+        self.removes = true;
+        self
+    }
+
+    /// History can undo it.
+    pub const fn reversible(&self) -> bool {
+        self.undo.is_some()
+    }
 }
 
-/// Adds an operation defined elsewhere (disk cleanup, later ones) to the dispatcher. Without `undo`,
-/// an undo handler registered earlier for the same op is kept.
-pub fn register(op: &str, run: RunFn, undo: Option<UndoFn>, no_admin: bool) {
-    let mut table = OPS.write().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let previous = table.remove(op);
-    let undo = undo.or_else(|| previous.as_ref().and_then(|p| p.undo.clone()));
-    let no_admin = no_admin || previous.is_some_and(|p| p.no_admin);
-    table.insert(op.to_string(), OpEntry { run, undo, no_admin });
+/// Every operation of the engine.
+pub fn ops() -> impl Iterator<Item = &'static OpDef> {
+    [
+        crate::ops::OPS,
+        crate::tuning::OPS,
+        crate::firewall::OPS,
+        crate::defender::OPS,
+        crate::programs::OPS,
+        crate::accounts::OPS,
+        crate::browser::OPS,
+        crate::posture::OPS,
+        crate::quarantine::OPS,
+        crate::storage::OPS,
+        crate::autostart::OPS,
+    ]
+    .into_iter()
+    .flatten()
 }
 
-/// Every operation id the dispatcher knows.
-pub fn known_ops() -> Vec<String> {
-    let mut ops: Vec<String> = OPS.read().unwrap_or_else(|p| p.into_inner()).keys().cloned().collect();
-    ops.sort();
-    ops
+/// The definition of an operation, by id.
+pub fn op(id: &str) -> Option<&'static OpDef> {
+    crate::testing::op(id).or_else(|| ops().find(|op| op.id == id))
 }
 
 fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
@@ -179,13 +202,13 @@ pub fn execute(spec: &ActionSpec, store: &Store, batch: Option<&str>, item: &str
     map.insert("message".into(), json!(""));
     map.insert("undo".into(), Value::Null);
     map.insert("undone".into(), json!(false));
-    let handler = entry(&spec.op);
-    let result: Result<Outcome> = match &handler {
+    let handler = op(&spec.op);
+    let result: Result<Outcome> = match handler {
         None => Err(ActionError::new(tr!("unknown action {0}", spec.op))),
         Some(op) if spec.admin && !op.no_admin && !is_admin() => {
             Err(ActionError::new(tr!("this action needs Vigil to run as administrator")))
         }
-        Some(op) => match catch_unwind(AssertUnwindSafe(|| (op.run)(&params, store, &id))) {
+        Some(op) => match catch_unwind(AssertUnwindSafe(|| (op.run)(Params::new(&params), store, &id))) {
             Ok(result) => result,
             Err(payload) => Err(ActionError::new(tr!(
                 "unexpected error: {0}",
@@ -197,7 +220,7 @@ pub fn execute(spec: &ActionSpec, store: &Store, batch: Option<&str>, item: &str
         Ok(outcome) => {
             map.insert("ok".into(), json!(true));
             map.insert("message".into(), json!(outcome.message));
-            let has_undo = handler.as_ref().is_some_and(|op| op.undo.is_some());
+            let has_undo = handler.is_some_and(OpDef::reversible);
             map.insert(
                 "undo".into(),
                 if has_undo {
@@ -237,10 +260,7 @@ pub fn execute_plan(spec: &ActionSpec, store: &Store, item: &str, progress: &dyn
 
 /// True when History can offer to undo this record.
 pub fn can_undo(record: &Record) -> bool {
-    record.ok()
-        && record.undo_data().is_some()
-        && !record.undone()
-        && entry(record.op()).is_some_and(|op| op.undo.is_some())
+    record.ok() && record.undo_data().is_some() && !record.undone() && op(record.op()).is_some_and(OpDef::reversible)
 }
 
 /// Undoes one journaled action and marks it undone.
@@ -251,7 +271,7 @@ pub fn undo(record_id: &str, store: &Store) -> Result<Record> {
     if !can_undo(&record) {
         return Err(ActionError::new(tr!("that action cannot be undone")));
     }
-    let op = entry(record.op()).ok_or_else(|| ActionError::new(tr!("that action cannot be undone")))?;
+    let op = op(record.op()).ok_or_else(|| ActionError::new(tr!("that action cannot be undone")))?;
     if !is_admin() && !op.no_admin {
         return Err(ActionError::new(tr!("undoing needs Vigil to run as administrator")));
     }
@@ -259,7 +279,7 @@ pub fn undo(record_id: &str, store: &Store) -> Result<Record> {
         return Err(ActionError::new(tr!("that action cannot be undone")));
     };
     let data = record.undo_data().cloned().unwrap_or(Value::Null);
-    let message = match catch_unwind(AssertUnwindSafe(|| undo_fn(&data, store))) {
+    let message = match catch_unwind(AssertUnwindSafe(|| undo_fn(Params::new(&data), store))) {
         Ok(result) => result?,
         Err(payload) => {
             return Err(ActionError::new(tr!(
@@ -294,15 +314,3 @@ pub fn undo_batch(batch: &str, store: &Store) -> Vec<(Record, Option<String>)> {
     }
     results
 }
-
-/// Wraps a plain handler into a [`RunFn`].
-pub(crate) fn run_fn(f: fn(Params<'_>, &Store, &str) -> Result<Outcome>) -> RunFn {
-    Arc::new(move |params: &Value, store: &Store, record_id: &str| f(Params::new(params), store, record_id))
-}
-
-/// Wraps a plain undo handler into an [`UndoFn`].
-pub(crate) fn undo_fn(f: fn(Params<'_>, &Store) -> Result<String>) -> UndoFn {
-    Arc::new(move |data: &Value, store: &Store| f(Params::new(data), store))
-}
-
-pub(crate) type Builtin = (&'static str, RunFn, Option<UndoFn>, bool);

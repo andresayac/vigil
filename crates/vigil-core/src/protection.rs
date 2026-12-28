@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use vigil_actions::defender::{ScanStatus, scan_status, wait_running};
 use vigil_i18n::tr;
@@ -15,7 +15,7 @@ use crate::planner::{SpecExt, spec};
 use crate::requests::Plan;
 
 /// The page's view: Defender's state and the last scan Vigil started.
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProtectionView {
     #[serde(flatten)]

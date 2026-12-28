@@ -2,9 +2,12 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use windows::Win32::Foundation::{ERROR_MORE_DATA, FILETIME, SYSTEMTIME};
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_ROUTINE_FLAGS, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_EXPAND_SZ, REG_ROUTINE_FLAGS, REG_VALUE_TYPE, RRF_NOEXPAND,
+    RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegGetValueW,
 };
+use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows::core::PCWSTR;
 
 /// 1970-01-01 in 100 ns units since 1601 (the FILETIME epoch).
@@ -28,6 +31,54 @@ pub(crate) fn filetime_to_unix_ms(raw: i64) -> i64 {
     } else {
         (raw - EPOCH_AS_FILETIME) / 10_000
     }
+}
+
+/// A FILETIME (100 ns since 1601, as a number) in this computer's local time.
+pub(crate) fn local_filetime(raw: i64) -> Option<SYSTEMTIME> {
+    if raw <= 0 {
+        return None;
+    }
+    let time = FILETIME {
+        dwLowDateTime: raw as u32,
+        dwHighDateTime: (raw >> 32) as u32,
+    };
+    let mut utc = SYSTEMTIME::default();
+    let mut local = SYSTEMTIME::default();
+    // SAFETY: plain conversions between valid structures; no pointers are kept.
+    unsafe {
+        FileTimeToSystemTime(&time, &mut utc).ok()?;
+        SystemTimeToTzSpecificLocalTime(None, &utc, &mut local).ok()?;
+    }
+    Some(local)
+}
+
+/// `2026-01-01T10:05:00`.
+pub(crate) fn iso(time: &SYSTEMTIME) -> String {
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
+        time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond
+    )
+}
+
+/// A FILETIME as local ISO time.
+pub(crate) fn local_iso(raw: i64) -> Option<String> {
+    local_filetime(raw).map(|time| iso(&time))
+}
+
+/// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's algorithm).
+pub(crate) fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// A time in Unix ms as local ISO time.
+pub(crate) fn local_iso_ms(unix_ms: i64) -> Option<String> {
+    local_iso(unix_ms.saturating_mul(10_000).saturating_add(EPOCH_AS_FILETIME))
 }
 
 pub(crate) fn now_unix_ms() -> i64 {
@@ -56,29 +107,60 @@ fn reg_get(key: HKEY, subkey: &str, value: &str, flags: REG_ROUTINE_FLAGS, data:
     status.is_ok().then_some(size as usize)
 }
 
-/// A REG_SZ value under HKEY_LOCAL_MACHINE, trimmed ("" when missing).
+/// A string value under HKEY_LOCAL_MACHINE, trimmed and expanded ("" when missing).
 pub(crate) fn hklm_string(subkey: &str, value: &str) -> String {
     reg_string(HKEY_LOCAL_MACHINE, subkey, value)
 }
 
-/// A REG_SZ value under HKEY_CURRENT_USER, trimmed ("" when missing).
+/// A string value under HKEY_CURRENT_USER, trimmed and expanded ("" when missing).
 pub(crate) fn hkcu_string(subkey: &str, value: &str) -> String {
     reg_string(HKEY_CURRENT_USER, subkey, value)
 }
 
+/// Registry strings longer than this are not read.
+const MAX_STRING_BYTES: usize = 1024 * 1024;
+
 fn reg_string(key: HKEY, subkey: &str, value: &str) -> String {
+    let subkey = wide(subkey);
+    let value = wide(value);
     let mut data = vec![0u8; 1024];
-    match reg_get(key, subkey, value, RRF_RT_REG_SZ, &mut data) {
-        Some(size) => {
-            let units: Vec<u16> = data[..size.min(data.len())]
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|&pair| u16::from_le_bytes(pair))
-                .collect();
-            from_wide(&units).trim().to_string()
+    loop {
+        let mut size = data.len() as u32;
+        let mut kind = REG_VALUE_TYPE::default();
+        // SAFETY: the strings are NUL-terminated and outlive the call; `data` is writable for `size` bytes.
+        let status = unsafe {
+            RegGetValueW(
+                key,
+                PCWSTR(subkey.as_ptr()),
+                PCWSTR(value.as_ptr()),
+                RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND,
+                Some(&mut kind),
+                Some(data.as_mut_ptr().cast()),
+                Some(&mut size),
+            )
+        };
+        let size = size as usize;
+        if status == ERROR_MORE_DATA && size > data.len() && size <= MAX_STRING_BYTES {
+            data = vec![0u8; size];
+            continue;
         }
-        None => String::new(),
+        if status.is_err() {
+            return String::new();
+        }
+        let units: Vec<u16> = data[..size.min(data.len())]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&pair| u16::from_le_bytes(pair))
+            .collect();
+        let text = from_wide(&units).trim().to_string();
+        // Expanded with Windows' own folders, never with this process's environment, which the
+        // user's own environment can change.
+        return if kind == REG_EXPAND_SZ {
+            crate::paths::expand_known(&text).0
+        } else {
+            text
+        };
     }
 }
 

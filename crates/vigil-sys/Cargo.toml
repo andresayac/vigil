@@ -10,9 +10,11 @@ rust-version.workspace = true
 publish = false
 
 [dev-dependencies]
+vigil-testkit = { path = "../vigil-testkit" }
 serde_json = "1"
 
 [dependencies]
+vigil-i18n = { path = "../vigil-i18n" }
 serde = { version = "1", features = ["derive"] }
 sha1_smol = "1"
 sha2 = "0.10"
@@ -20,6 +22,9 @@ sha2 = "0.10"
 [dependencies.windows]
 version = "0.62"
 features = [
+    "ApplicationModel",
+    "Foundation_Collections",
+    "Management_Deployment",
     "Wdk_System_SystemInformation",
     "Wdk_System_Threading",
     "Win32_Devices_DeviceAndDriverInstallation",
@@ -39,13 +44,17 @@ features = [
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Security_Cryptography",
+    "Win32_Security_Cryptography_Catalog",
+    "Win32_Security_Cryptography_Sip",
+    "Win32_Security_WinTrust",
     "Win32_Storage_FileSystem",
     "Win32_System_ApplicationInstallationAndServicing",
     "Win32_System_Com",
+    "Win32_System_Diagnostics_Debug",
     "Win32_System_Diagnostics_ToolHelp",
-    "Win32_System_Environment",
-    "Win32_System_IO",
     "Win32_System_EventLog",
+    "Win32_System_IO",
+    "Win32_System_LibraryLoader",
     "Win32_System_Ole",
     "Win32_System_Performance",
     "Win32_System_Power",

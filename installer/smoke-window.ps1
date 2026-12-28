@@ -2,13 +2,14 @@
 # read from or changed on the computer), in the chosen themes and languages.
 #
 #   installer\smoke-window.ps1 -Exe target\debug\vigil.exe [-Out C:\temp\smoke] [-Themes light,dark]
-#                              [-Languages en,es,fr,pt,zh] [-Full]
+#                              [-Languages en,es,fr,pt,zh] [-Full] [-Jobs 4]
 #
 # For each run it checks that the window appears, that the process is still alive a few seconds
 # later, that nothing panicked (stderr), and that UI Automation sees the window's controls, none of
 # the focusable ones without a name. With -Out it also saves a capture of each window (PrintWindow).
 # By default every page and dialog runs in every theme in English, and in one theme in the other
-# languages (alternating light and dark); -Full runs every theme in every language.
+# languages (alternating light and dark); -Full runs every theme in every language. -Jobs windows are
+# open at a time: they start and settle together, and are then checked one by one.
 # Exits with 1 when any run failed. Runs in Windows PowerShell 5.1 (UI Automation for .NET).
 
 param(
@@ -20,7 +21,8 @@ param(
     # Only these pages or dialogs (page keys, or dialog-<name>); all when empty.
     [string[]]$Only = @(),
     [int]$StartSeconds = 30,
-    [int]$SettleSeconds = 3
+    [int]$SettleSeconds = 3,
+    [ValidateRange(1, 16)][int]$Jobs = 4
 )
 
 $ErrorActionPreference = "Stop"
@@ -46,11 +48,13 @@ if ($Out) { New-Item -ItemType Directory -Force $Out | Out-Null }
 $logs = Join-Path ([IO.Path]::GetTempPath()) ("vigil-smoke-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force $logs | Out-Null
 
-# The pages in the window's order (crates/vigil-app/src/shell.rs PAGES) and the previewable dialogs.
-$pages = @("overview", "findings", "alerts", "protection", "posture", "firewall", "accounts", "extensions",
-    "quarantine", "history", "performance", "processes", "network", "services", "optimize", "startup",
-    "tasks", "programs", "storage", "restore", "system", "updates", "power", "reliability")
-$dialogs = @("settings", "scan", "run", "search", "welcome")
+# The pages in the window's order (a test of crates/vigil-app/src/nav.rs keeps this list in step) and
+# the previewable dialogs.
+$pages = @("overview", "assistant", "findings", "alerts", "protection", "posture", "firewall", "accounts",
+    "processes", "performance", "network", "programs", "extensions", "startup", "services", "tasks",
+    "storage", "optimize", "power", "system", "updates", "reliability", "history", "quarantine", "restore")
+$dialogs = @("settings", "settings=ai", "settings=scan", "settings=watch", "settings=agents", "scan", "run", "search",
+    "welcome")
 $targets = @($pages | ForEach-Object { @{ Name = $_; Args = @("--page", $_) } }) +
     @($dialogs | ForEach-Object { @{ Name = "dialog-$_"; Args = @("--dialog", $_) } })
 if ($Only.Count -gt 0) { $targets = @($targets | Where-Object { $Only -contains $_.Name }) }
@@ -106,51 +110,71 @@ function Read-Automation([IntPtr]$hwnd) {
     return $result
 }
 
-function Invoke-Run($target, [string]$theme, [string]$language) {
-    $name = "$($target.Name)-$theme-$language"
+function Start-Run($run) {
+    $name = "$($run.Target.Name)-$($run.Theme)-$($run.Language)"
     $stderr = Join-Path $logs "$name.err"
-    $arguments = @("--demo") + $target.Args + @("--theme", $theme, "--lang", $language, "--size", "1280x800")
-    $row = [ordered]@{ Run = $name; Window = "no"; Alive = "no"; Panic = "no"; Controls = 0; Focusable = 0; Unnamed = 0; DialogHost = 0; Capture = "-"; Result = "FAIL" }
+    $arguments = @("--demo") + $run.Target.Args + @("--theme", $run.Theme, "--lang", $run.Language, "--size", "1280x800")
     $process = Start-Process -FilePath $Exe -ArgumentList $arguments -PassThru -RedirectStandardError $stderr -WindowStyle Normal
-    try {
-        $deadline = (Get-Date).AddSeconds($StartSeconds)
-        do { Start-Sleep -Milliseconds 250; $process.Refresh() } while ($process.MainWindowHandle -eq 0 -and -not $process.HasExited -and (Get-Date) -lt $deadline)
-        if ($process.MainWindowHandle -ne 0) { $row.Window = "yes" }
-        Start-Sleep -Seconds $SettleSeconds
+    return @{ Name = $name; Errors = $stderr; Process = $process; Deadline = (Get-Date).AddSeconds($StartSeconds) }
+}
+
+function Wait-Window($started) {
+    $process = $started.Process
+    $process.Refresh()
+    while ($process.MainWindowHandle -eq 0 -and -not $process.HasExited -and (Get-Date) -lt $started.Deadline) {
+        Start-Sleep -Milliseconds 250
         $process.Refresh()
-        if (-not $process.HasExited) { $row.Alive = "yes" }
-        if ($row.Window -eq "yes" -and $row.Alive -eq "yes") {
-            $hwnd = $process.MainWindowHandle
-            $automation = Read-Automation $hwnd
-            $row.Controls = $automation.Controls
-            $row.Focusable = $automation.Focusable
-            $row.Unnamed = $automation.Unnamed.Count
-            $row.DialogHost = $automation.Hosts
-            if ($automation.Unnamed.Count -gt 0) {
-                Write-Host ("  {0}: focusable controls without a name: {1}" -f $name, (($automation.Unnamed | Group-Object | ForEach-Object { "$($_.Name) x$($_.Count)" }) -join ", "))
-            }
-            if ($Out) {
-                $row.Capture = if (Save-Capture $hwnd (Join-Path $Out "$name.png")) { "yes" } else { "no" }
-            }
-        }
-    } finally {
-        if (-not $process.HasExited) {
-            $process.CloseMainWindow() | Out-Null
-            if (-not $process.WaitForExit(5000)) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
-        }
     }
-    $errors = if (Test-Path $stderr) { Get-Content $stderr -Raw } else { "" }
+}
+
+function Stop-Run($started) {
+    $process = $started.Process
+    if ($process.HasExited) { return }
+    if (-not $process.WaitForExit(5000)) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
+}
+
+# What a settled window shows.
+function Test-Run($started) {
+    $name = $started.Name
+    $process = $started.Process
+    $row = [ordered]@{ Run = $name; Window = "no"; Alive = "no"; Panic = "no"; Controls = 0; Focusable = 0; Unnamed = 0; DialogHost = 0; Capture = "-"; Result = "FAIL" }
+    $process.Refresh()
+    if ($process.MainWindowHandle -ne 0) { $row.Window = "yes" }
+    if (-not $process.HasExited) { $row.Alive = "yes" }
+    if ($row.Window -eq "yes" -and $row.Alive -eq "yes") {
+        $hwnd = $process.MainWindowHandle
+        $automation = Read-Automation $hwnd
+        $row.Controls = $automation.Controls
+        $row.Focusable = $automation.Focusable
+        $row.Unnamed = $automation.Unnamed.Count
+        $row.DialogHost = $automation.Hosts
+        if ($automation.Unnamed.Count -gt 0) {
+            Write-Host ("  {0}: focusable controls without a name: {1}" -f $name, (($automation.Unnamed | Group-Object | ForEach-Object { "$($_.Name) x$($_.Count)" }) -join ", "))
+        }
+        if ($Out) {
+            $row.Capture = if (Save-Capture $hwnd (Join-Path $Out "$name.png")) { "yes" } else { "no" }
+        }
+        $process.CloseMainWindow() | Out-Null
+    }
+    return $row
+}
+
+# The result once the window has closed: a panic while it closes counts too.
+function Complete-Run($started, $row) {
+    $errors = if (Test-Path $started.Errors) { Get-Content $started.Errors -Raw } else { "" }
     if ($errors -match "panicked at|RUST_BACKTRACE|stack backtrace") {
         $row.Panic = "yes"
-        Write-Host "  ${name}: $($errors.Trim())"
+        Write-Host "  $($row.Run): $($errors.Trim())"
     }
     if ($row.Window -eq "yes" -and $row.Alive -eq "yes" -and $row.Panic -eq "no" -and $row.Controls -gt 0 -and $row.Unnamed -eq 0) {
         $row.Result = "ok"
     }
+    Write-Host ("{0,-40} window {1,-3} alive {2,-3} panic {3,-3} controls {4,4} focusable {5,3} unnamed {6,2} host {7}  {8}" -f `
+        $row.Run, $row.Window, $row.Alive, $row.Panic, $row.Controls, $row.Focusable, $row.Unnamed, $row.DialogHost, $row.Result)
     return [pscustomobject]$row
 }
 
-$rows = @()
+$runs = @()
 $index = 0
 foreach ($language in $Languages) {
     foreach ($target in $targets) {
@@ -162,12 +186,24 @@ foreach ($language in $Languages) {
             $index++
         }
         foreach ($theme in $runThemes) {
-            $row = Invoke-Run $target $theme $language
-            Write-Host ("{0,-40} window {1,-3} alive {2,-3} panic {3,-3} controls {4,4} focusable {5,3} unnamed {6,2} host {7}  {8}" -f `
-                $row.Run, $row.Window, $row.Alive, $row.Panic, $row.Controls, $row.Focusable, $row.Unnamed, $row.DialogHost, $row.Result)
-            $rows += $row
+            $runs += @{ Target = $target; Theme = $theme; Language = $language }
         }
     }
+}
+
+$rows = @()
+for ($first = 0; $first -lt $runs.Count; $first += $Jobs) {
+    $last = [Math]::Min($first + $Jobs, $runs.Count) - 1
+    $wave = @()
+    try {
+        foreach ($run in $runs[$first..$last]) { $wave += Start-Run $run }
+        foreach ($started in $wave) { Wait-Window $started }
+        Start-Sleep -Seconds $SettleSeconds
+        $checked = @($wave | ForEach-Object { Test-Run $_ })
+    } finally {
+        foreach ($started in $wave) { Stop-Run $started }
+    }
+    for ($i = 0; $i -lt $wave.Count; $i++) { $rows += Complete-Run $wave[$i] $checked[$i] }
 }
 
 Remove-Item -Recurse -Force $logs -ErrorAction SilentlyContinue

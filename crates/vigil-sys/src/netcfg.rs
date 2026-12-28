@@ -211,7 +211,6 @@ pub fn user_proxy() -> Option<UserProxy> {
 mod imp {
     use std::collections::{BTreeMap, HashMap};
     use std::net::{Ipv4Addr, Ipv6Addr};
-    use std::sync::mpsc;
     use std::time::Duration;
 
     use windows::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_SUCCESS, FILETIME, GlobalFree, HGLOBAL, NO_ERROR};
@@ -230,9 +229,7 @@ mod imp {
     use windows::Win32::Networking::WinSock::{
         AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN, SOCKADDR_IN6, SOCKET_ADDRESS,
     };
-    use windows::Win32::System::Com::{
-        CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
-    };
+    use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
     use windows::Win32::System::Registry::{
         HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY, RegQueryInfoKeyW,
     };
@@ -241,6 +238,7 @@ mod imp {
     use super::{Adapter, BrowserDoh, DohAdapter, DohServer, Filter, NetConfig, NrptRule, Proxy, Route, UserProxy};
     use super::{parse_route, split_servers};
     use crate::hooks::{Key, text};
+    use crate::worker::{self, Com};
 
     const TCPIP: &str = r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters";
     const TCPIP6: &str = r"SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters";
@@ -701,39 +699,30 @@ mod imp {
     /// Whether a network marked Public is connected (Network List Manager, on its own thread so the
     /// caller's COM state is not touched).
     fn public_network() -> Option<bool> {
-        let (send, receive) = mpsc::channel();
-        std::thread::spawn(move || {
-            // SAFETY: this thread initializes COM for itself and uninitializes it before it ends.
-            let result = unsafe {
-                if CoInitializeEx(None, COINIT_MULTITHREADED).is_err() {
-                    None
-                } else {
-                    let found = (|| -> Option<bool> {
-                        let manager: INetworkListManager =
-                            CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL).ok()?;
-                        let networks = manager.GetNetworks(NLM_ENUM_NETWORK_CONNECTED).ok()?;
-                        let mut public = false;
-                        for _ in 0..64 {
-                            let mut one = [None];
-                            let mut fetched = 0u32;
-                            if networks.Next(&mut one, Some(&mut fetched)).is_err() || fetched == 0 {
-                                break;
-                            }
-                            if let Some(network) = &one[0]
-                                && network.GetCategory().ok() == Some(NLM_NETWORK_CATEGORY_PUBLIC)
-                            {
-                                public = true;
-                            }
-                        }
-                        Some(public)
-                    })();
-                    CoUninitialize();
-                    found
+        let read = || -> Option<bool> {
+            let _com = Com::multithreaded();
+            // SAFETY: COM activation and reads on live interfaces, released before `_com` goes.
+            unsafe {
+                let manager: INetworkListManager = CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL).ok()?;
+                let networks = manager.GetNetworks(NLM_ENUM_NETWORK_CONNECTED).ok()?;
+                for _ in 0..64 {
+                    let mut one = [None];
+                    let mut fetched = 0u32;
+                    if networks.Next(&mut one, Some(&mut fetched)).is_err() || fetched == 0 {
+                        break;
+                    }
+                    if let Some(network) = &one[0]
+                        && network.GetCategory().ok() == Some(NLM_NETWORK_CATEGORY_PUBLIC)
+                    {
+                        return Some(true);
+                    }
                 }
-            };
-            let _ = send.send(result);
-        });
-        receive.recv_timeout(Duration::from_secs(3)).ok().flatten()
+            }
+            Some(false)
+        };
+        worker::run("vigil-networks", Duration::from_secs(3), read)
+            .ok()
+            .flatten()
     }
 
     /// Everything the scan judges.

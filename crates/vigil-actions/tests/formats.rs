@@ -111,13 +111,13 @@ fn stored_registry_records_are_undone() {
     let approved = format!("{}\\Approved", scratch.key);
     let run_key = format!("{}\\Run", scratch.key);
     // The state the recorded session left: the entry switched off, the other value deleted.
-    vigil_actions::reg_write(
+    vigil_actions::testing::reg_write(
         &approved,
         "Updater",
         &json!({"type": "REG_BINARY", "data": {"hex": "030000000102030405060708"}}),
     )
     .expect("write");
-    vigil_actions::reg_write(
+    vigil_actions::testing::reg_write(
         &run_key,
         "Updater",
         &json!({"type": "REG_SZ", "data": "C:\\Vendor\\updater.exe"}),

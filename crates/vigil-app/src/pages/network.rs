@@ -14,9 +14,10 @@ use gpui_kit::{
 use serde_json::{Value, json};
 use vigil_core::state::AppState;
 
-use crate::app::Ctx;
+use crate::app::{Ctx, Focus};
 use crate::data::{self, Src};
 use crate::i18n::{t, tf};
+use crate::pages::Page;
 use crate::pages::common::{self, Acting, Acts};
 use crate::theme::tokens;
 use crate::ui;
@@ -146,8 +147,8 @@ impl Acts for NetworkPage {
     fn after(&mut self, _: &mut Window, _: &mut Context<Self>) {}
 }
 
-impl NetworkPage {
-    pub fn new(ctx: Ctx, window: &mut Window, cx: &mut Context<Self>) -> Self {
+impl Page for NetworkPage {
+    fn build(ctx: Ctx, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let cols = vec![
             GridCol::new("process", t("network.process"), 170.),
             GridCol::new("pid", "PID".into(), 70.).numeric(),
@@ -161,7 +162,7 @@ impl NetworkPage {
         let table = grid::new_state(String::new(), cols, window, cx);
         let (search, searching) = grid::search(&table, t("network.filter"), window, cx);
         let subscriptions = vec![searching, cx.observe(&table, |_, _, cx| cx.notify())];
-        let mut page = Self {
+        Self {
             ctx,
             rows: Vec::new(),
             internet_only: false,
@@ -173,12 +174,20 @@ impl NetworkPage {
             acting: Acting::default(),
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
-        };
-        window.focus(&page.focus, cx);
-        page.load(cx);
-        page
+        }
     }
 
+    fn opened(&mut self, _: Option<Focus>, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        self.load(cx);
+    }
+
+    fn closed(&mut self, _: &mut Context<Self>) {
+        self.acting.seen();
+    }
+}
+
+impl NetworkPage {
     fn load(&mut self, cx: &mut Context<Self>) {
         self.loading = true;
         let core = self.ctx.core.clone();
@@ -406,6 +415,7 @@ impl Render for NetworkPage {
                     ),
             )
             .children(self.acting.bar("net-result", &tk))
+            .child(grid::sort_row(&self.table, cx))
             .child(grid::frame(&tk).child(grid::table(&self.table, t("page.network"))))
             .child(footer)
     }

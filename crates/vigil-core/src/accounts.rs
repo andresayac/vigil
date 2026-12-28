@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use vigil_actions::Record;
 use vigil_actions::accounts::{check_disable, check_group_remove, check_logoff, member_label};
@@ -23,7 +23,7 @@ const READ_TIMEOUT: Duration = Duration::from_secs(45);
 
 /// A change Vigil made that is still in place (History can undo it): an account it disabled, or a
 /// member it removed from a group.
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct VigilChange {
     pub record_id: String,
@@ -37,7 +37,7 @@ pub struct VigilChange {
 }
 
 /// Everything the page shows.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountsView {
     #[serde(flatten)]

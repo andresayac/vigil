@@ -22,7 +22,7 @@ jobs:
       - name: Lint
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Tests
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast
 
   # The real window, in demo mode (fictitious data, nothing read or changed): every page and dialog
   # starts, stays up, panics nowhere and has no focusable control without a name for screen

@@ -25,9 +25,9 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::DropdownMenu;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, InteractiveElement, Interactivity, IntoElement,
-    ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Toggled,
-    Window, div, px,
+    AnyElement, App, ClickEvent, Div, ElementId, Entity, FontWeight, Hsla, InteractiveElement, Interactivity,
+    IntoElement, ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement, StyleRefinement, Styled,
+    Toggled, Window, div, px, relative,
 };
 
 use crate::icons;
@@ -62,10 +62,19 @@ pub struct FButton {
     selected: bool,
     role: Option<Role>,
     tip: Option<SharedString>,
+    /// Fill, ink and fill under the pointer of a button on a card with its own colour.
+    colors: Option<(Hsla, Hsla, Hsla)>,
     on_click: Option<Handler>,
     style: StyleRefinement,
     /// Drawn after the label (a selection pill, a badge).
     children: Vec<AnyElement>,
+}
+
+/// A button that holds a row or a card of its own instead of a label. The toolkit's button makes a
+/// line exactly as tall as the letters, which cuts the tails of a "p" or a "g" in text that ends
+/// with an ellipsis and sets wrapped lines too close; here lines keep room for them.
+pub fn content_button(id: impl Into<ElementId>) -> BaseButton {
+    BaseButton::new(id).line_height(relative(1.4))
 }
 
 impl FButton {
@@ -81,6 +90,7 @@ impl FButton {
             selected: false,
             role: None,
             tip: None,
+            colors: None,
             on_click: None,
             style: StyleRefinement::default(),
             children: Vec::new(),
@@ -124,6 +134,13 @@ impl FButton {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// The button's own colours, for a card that has its own too: its fill, its text and icon, and
+    /// its fill under the pointer.
+    pub fn colors(mut self, fill: Hsla, ink: Hsla, hover: Hsla) -> Self {
+        self.colors = Some((fill, ink, hover));
         self
     }
 
@@ -216,6 +233,10 @@ impl RenderOnce for FButton {
             Kind::Accent => (tk.accent, tk.on_accent, None, tk.accent_hover, tk.accent_pressed),
             Kind::Subtle | Kind::Command => (tk.surface.opacity(0.), ink, None, tk.hover, tk.pressed),
         };
+        let (fill, fg, stroke, hover, pressed) = match self.colors {
+            Some((fill, ink, over)) if !disabled => (fill, ink, None, over, fill),
+            _ => (fill, fg, stroke, hover, pressed),
+        };
         let label = self.label.clone();
         let mut base = self
             .base
@@ -247,7 +268,11 @@ impl RenderOnce for FButton {
         if let Some(handler) = self.on_click {
             base = base.on_click(move |event, window, cx| handler(event, window, cx));
         }
-        let glyph_color = if self.kind == Kind::Accent { fg } else { ink };
+        let glyph_color = if self.kind == Kind::Accent || self.colors.is_some() {
+            fg
+        } else {
+            ink
+        };
         base.when_some(self.glyph, |this, glyph| {
             this.child(icons::icon(glyph, 16.0, glyph_color))
         })
@@ -350,6 +375,80 @@ pub fn check_box(
                 .text_color(if disabled { tk.ink_disabled } else { tk.ink })
                 .child(label),
         )
+}
+
+/// A group of radio buttons (screen readers announce it with its name).
+pub fn radio_group(id: &'static str, name: impl Into<SharedString>) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .role(Role::RadioGroup)
+        .aria_label(name.into())
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+}
+
+/// The WinUI radio button: a circle (filled with the accent and a dot when chosen) and its label.
+pub fn radio(
+    id: impl Into<ElementId>,
+    selected: bool,
+    disabled: bool,
+    label: impl Into<SharedString>,
+    on_pick: impl Fn(&mut Window, &mut App) + 'static,
+    tk: &Tokens,
+) -> impl IntoElement {
+    let label = label.into();
+    let tk = *tk;
+    let (fill, stroke) = match (selected, disabled) {
+        (true, true) => (tk.ink_disabled, tk.ink_disabled),
+        (false, true) => (tk.surface.opacity(0.), tk.ink_disabled),
+        (true, false) => (tk.accent, tk.accent),
+        (false, false) => (tk.control, tk.ink2),
+    };
+    content_button(id)
+        .role(Role::RadioButton)
+        .accessibility_label(label.clone())
+        .aria_toggled(if selected { Toggled::True } else { Toggled::False })
+        .disabled(disabled)
+        .flex()
+        .items_center()
+        .justify_start()
+        .gap_2()
+        .min_h(px(28.))
+        .on_click(move |_, window, cx| on_pick(window, cx))
+        .child(
+            div()
+                .w(px(20.))
+                .h(px(20.))
+                .flex_none()
+                .rounded_full()
+                .border_1()
+                .border_color(stroke)
+                .bg(fill)
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(selected, |this| {
+                    this.child(div().w(px(8.)).h(px(8.)).rounded_full().bg(tk.on_accent))
+                }),
+        )
+        .child(
+            div()
+                .text_color(if disabled { tk.ink_disabled } else { tk.ink })
+                .child(label),
+        )
+}
+
+/// The bar that marks the page or the section shown, at the left edge of its 36 px entry.
+pub fn selected_mark(tk: &Tokens) -> Div {
+    div()
+        .absolute()
+        .left(px(0.))
+        .top(px(10.))
+        .w(px(3.))
+        .h(px(16.))
+        .rounded(px(2.))
+        .bg(tk.brand)
 }
 
 /// A segmented control: one option out of a few, each a radio button.
@@ -479,17 +578,10 @@ pub fn search_box(state: &Entity<InputState>, tk: &Tokens) -> Input {
         .cleanable(true)
 }
 
-/// A page title (Subtitle in the WinUI type ramp).
-pub fn page_title(text: impl Into<SharedString>) -> impl IntoElement {
-    // Never squeezed or wrapped by a command bar next to it: the bar collapses instead.
-    div()
-        .flex_none()
-        .whitespace_nowrap()
-        .pl_1()
-        .font_family(crate::theme::FONT_DISPLAY)
-        .text_size(px(20.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(text.into())
+/// Where a page's title was. The shell draws the section's title and the page's tab over the
+/// content, so a page keeps only the row for its command bar.
+pub fn page_title(_text: impl Into<SharedString>) -> impl IntoElement {
+    div().flex_none()
 }
 
 /// A vertical rule between command bar groups.

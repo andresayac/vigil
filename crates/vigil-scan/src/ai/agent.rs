@@ -22,6 +22,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+use vigil_i18n::tr;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -135,10 +136,10 @@ struct Run<'a> {
 impl Run<'_> {
     fn check(&self) -> Result<(), AiError> {
         if self.cancel.load(Ordering::Relaxed) {
-            return Err(failed("the investigation was cancelled"));
+            return Err(failed(tr!("the investigation was cancelled")));
         }
         if self.started.elapsed() >= self.limits.timeout {
-            return Err(failed("the investigation took too long and was stopped"));
+            return Err(failed(tr!("the investigation took too long and was stopped")));
         }
         Ok(())
     }
@@ -240,8 +241,8 @@ pub fn investigate(
     progress: &(dyn Fn(&ToolCall) + Sync),
 ) -> Result<Outcome, AiError> {
     if provider.local && ollama::is_cloud_name(&provider.model) {
-        return Err(failed(format!(
-            "{} is an Ollama cloud model: it runs on ollama.com, not on this computer. Choose a model installed locally.",
+        return Err(failed(tr!(
+            "{0} is an Ollama cloud model: it runs on ollama.com, not on this computer. Choose a model installed locally.",
             provider.model
         )));
     }
@@ -299,7 +300,7 @@ pub fn investigate(
         }
     };
     if !answer.is_object() {
-        return Err(failed("the AI did not return a JSON object"));
+        return Err(failed(tr!("the AI did not return a JSON object")));
     }
     Ok(Outcome {
         answer,
@@ -351,7 +352,7 @@ fn post(
                 attempt += 1;
                 continue;
             }
-            Err(_) => return Err(failed(format!("could not connect to {what}"))),
+            Err(_) => return Err(failed(tr!("could not connect to {0}", what))),
         };
         let status = response.status().as_u16();
         let retry_after = response
@@ -361,7 +362,7 @@ fn post(
             .and_then(|v| v.trim().parse::<f64>().ok());
         let answer = net::read_capped(&mut response, what)?;
         if (200..300).contains(&status) {
-            return serde_json::from_str(&answer).map_err(|e| failed(format!("{what} returned invalid JSON: {e}")));
+            return serde_json::from_str(&answer).map_err(|e| failed(tr!("{0} returned invalid JSON: {1}", what, e)));
         }
         if (status == 429 || status >= 500) && attempt < retries {
             std::thread::sleep(net::backoff(attempt, retry_after));
@@ -378,7 +379,7 @@ fn answer_from(text: &str, retry: impl FnOnce() -> Result<String, AiError>) -> R
         Ok(value @ Value::Object(_)) => Ok(value),
         _ => match parse_json_text(&retry()?) {
             Ok(value @ Value::Object(_)) => Ok(value),
-            _ => Err(failed("the AI did not return a JSON object")),
+            _ => Err(failed(tr!("the AI did not return a JSON object"))),
         },
     }
 }
@@ -433,7 +434,7 @@ fn openai_loop(
         let choice = first(answer.at("choices"));
         let message = choice.at("message");
         if choice.at("finish_reason").as_str() == Some("content_filter") || !message.at("refusal").is_null() {
-            return Err(AiError::Refusal("the model refused the investigation".into()));
+            return Err(AiError::Refusal(tr!("the model refused the investigation")));
         }
         step += 1;
         let calls = list(message.at("tool_calls"));
@@ -548,7 +549,7 @@ fn anthropic_loop(
         );
         let stop = answer.at("stop_reason").as_str().unwrap_or("");
         if stop == "refusal" {
-            return Err(AiError::Refusal("the model refused the investigation".into()));
+            return Err(AiError::Refusal(tr!("the model refused the investigation")));
         }
         step += 1;
         let content = list(answer.at("content"));
@@ -577,7 +578,7 @@ fn anthropic_loop(
             continue;
         }
         if stop == "max_tokens" {
-            return Err(AiError::Truncated("the response was cut off by the token limit".into()));
+            return Err(AiError::Truncated(tr!("the response was cut off by the token limit")));
         }
         let reply = blocks_text(content);
         let value = answer_from(&reply, || {

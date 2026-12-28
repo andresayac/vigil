@@ -14,11 +14,12 @@ use gpui_kit::{
 use serde_json::{Value, json};
 use vigil_core::state::AppState;
 
-use crate::app::Ctx;
+use crate::app::{Ctx, Focus};
 use crate::data::{self, Src};
 use crate::format::num;
 use crate::i18n::{t, t_or, tf, tn};
 use crate::icons;
+use crate::pages::Page;
 use crate::pages::common::{self, Acting, Acts, day_short, when};
 use crate::theme::{FONT_MONO, Tokens, tokens};
 use crate::ui;
@@ -152,9 +153,9 @@ impl Acts for ReliabilityPage {
     fn after(&mut self, _: &mut Window, _: &mut Context<Self>) {}
 }
 
-impl ReliabilityPage {
-    pub fn new(ctx: Ctx, cx: &mut Context<Self>) -> Self {
-        let mut page = Self {
+impl Page for ReliabilityPage {
+    fn build(ctx: Ctx, _: &mut Window, _: &mut Context<Self>) -> Self {
+        Self {
             ctx,
             days: 30,
             data: None,
@@ -169,11 +170,19 @@ impl ReliabilityPage {
             copied: false,
             icons: HashMap::new(),
             acting: Acting::default(),
-        };
-        page.load(cx);
-        page
+        }
     }
 
+    fn opened(&mut self, _: Option<Focus>, _: &mut Window, cx: &mut Context<Self>) {
+        self.load(cx);
+    }
+
+    fn closed(&mut self, _: &mut Context<Self>) {
+        self.acting.seen();
+    }
+}
+
+impl ReliabilityPage {
     fn load(&mut self, cx: &mut Context<Self>) {
         self.loading = true;
         let core = self.ctx.core.clone();

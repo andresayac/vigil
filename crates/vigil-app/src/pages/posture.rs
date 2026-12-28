@@ -8,11 +8,12 @@ use gpui_kit::{Context, ElementId, Hsla, IntoElement, ParentElement, Render, Sty
 use serde_json::{Value, json};
 use vigil_core::state::AppState;
 
-use crate::app::Ctx;
+use crate::app::{Ctx, Focus};
 use crate::data::{self, Src};
 use crate::format::num;
 use crate::i18n::{t, t_or, tf, tn};
 use crate::icons;
+use crate::pages::Page;
 use crate::pages::common::{self, Acting, Acts};
 use crate::theme::{Tokens, tokens};
 use crate::ui;
@@ -245,19 +246,27 @@ fn drive(v: &Value) -> String {
     }
 }
 
-impl PosturePage {
-    pub fn new(ctx: Ctx, cx: &mut Context<Self>) -> Self {
-        let mut page = Self {
+impl Page for PosturePage {
+    fn build(ctx: Ctx, _: &mut Window, _: &mut Context<Self>) -> Self {
+        Self {
             ctx,
             data: None,
             loading: false,
             error: None,
             acting: Acting::default(),
-        };
-        page.load(cx);
-        page
+        }
     }
 
+    fn opened(&mut self, _: Option<Focus>, _: &mut Window, cx: &mut Context<Self>) {
+        self.load(cx);
+    }
+
+    fn closed(&mut self, _: &mut Context<Self>) {
+        self.acting.seen();
+    }
+}
+
+impl PosturePage {
     fn load(&mut self, cx: &mut Context<Self>) {
         self.loading = true;
         let core = self.ctx.core.clone();
@@ -325,10 +334,18 @@ impl Render for PosturePage {
                         .child(
                             div()
                                 .text_size(px(44.))
+                                .line_height(px(52.))
                                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                 .child(num(score.n("percent"), 0)),
                         )
-                        .child(div().pb(px(10.)).text_size(px(20.)).text_color(tk.ink2).child("%")),
+                        .child(
+                            div()
+                                .pb(px(10.))
+                                .text_size(px(20.))
+                                .line_height(px(28.))
+                                .text_color(tk.ink2)
+                                .child("%"),
+                        ),
                 )
                 .child(kit::h2(tn(
                     "posture.scoreTitle",

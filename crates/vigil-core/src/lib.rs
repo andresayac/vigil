@@ -8,8 +8,8 @@
 
 pub mod accounts;
 pub mod api;
+pub mod assistant;
 pub mod autoscan;
-pub mod autostart;
 pub mod cli;
 pub mod confirm;
 pub mod display;
@@ -17,8 +17,6 @@ pub mod duplicates;
 pub mod export;
 pub mod extensions;
 pub mod firewall;
-#[cfg(test)]
-mod fuzz;
 #[cfg(test)]
 mod fuzz_tests;
 pub mod inspect;
@@ -35,8 +33,8 @@ pub mod restore;
 pub mod secrets;
 pub mod service;
 pub mod settings;
+pub mod signatures;
 pub mod state;
-pub mod storage_ops;
 pub mod tools;
 pub mod userdir;
 pub mod version_check;

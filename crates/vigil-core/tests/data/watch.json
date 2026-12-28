@@ -1,0 +1,37 @@
+{
+  "settings": {
+    "watching": true, "closeToTray": true, "notifyStartup": true, "notifyServices": true, "notifyTasks": true,
+    "notifySecurity": true, "notifyPorts": false, "notifyHooks": true, "notifyEvents": true, "trayNoticeShown": true,
+    "scanSchedule": "weekly", "scanDay": 6, "scanTime": "03:30", "updateCheck": true, "welcomeShown": true
+  },
+  "baseline": {
+    "startup": {"run|hkcu|contosochat": {"name": "ContosoChat", "command": "\"C:\\Program Files\\Contoso\\Chat.exe\" --tray", "location": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", "enabled": true}},
+    "services": {"contososync": {"display": "Contoso Sync", "start": "auto", "path": "C:\\Program Files\\Contoso\\Sync.exe", "dll": ""}},
+    "tasks": {"\\contoso\\updater": "\\Contoso\\Updater"},
+    "taskFiles": {"\\contoso\\updater": {"path": "\\Contoso\\Updater", "size": 3182, "modified": 1767175200000, "actions": "C:\\Program Files\\Contoso\\Updater.exe", "outside": "C:\\Program Files\\Contoso\\Updater.exe"}},
+    "security": {"firewall.private": true, "uac": true},
+    "ports": {"tcp:3389": "svchost.exe"},
+    "portsAbsent": {"tcp:5985": 1},
+    "version": 3,
+    "hooks": {"winlogon": {"Shell": "explorer.exe"}},
+    "drivers": {"contosofilter": {"path": "System32\\drivers\\contosofilter.sys", "start": "boot"}},
+    "vulnerableDrivers": {},
+    "hosts": {"size": 824, "modified": 1767261600000, "hash": "9f2c4e1a", "redirects": {"example.com": "203.0.113.7"}},
+    "network": {"dns": {"{11111111-2222-3333-4444-555555555555}": {"name": "Ethernet", "servers": ["203.0.113.53"], "manual": true}}, "winhttp": "", "proxy": "", "pac": ""},
+    "events": {"Security": {"record": 4812, "time": 1767261600000}},
+    "wmiSeen": ["5b1f0c77"],
+    "absent": {"startup|run|hkcu|old": 1767175200000},
+    "bits": {"{99999999-8888-7777-6666-555555555555}": {"name": "Contoso update", "program": "C:\\Program Files\\Contoso\\Updater.exe", "parameters": "/done", "owner": "PC-VICTIM\\jdoe"}},
+    "bitsRead": 1767261600000,
+    "bitsAllUsers": true
+  },
+  "alerts": [
+    {"id": 8, "time": 1767261600000, "kind": "task", "title": "New scheduled task: Updater", "detail": "\\Contoso\\Updater", "severity": "warning", "target": "tasks", "read": false, "private": true},
+    {"id": 7, "time": 1767175200000, "kind": "startup", "title": "New startup entry: ContosoChat", "detail": "\"C:\\Program Files\\Contoso\\Chat.exe\" --tray", "severity": "warning", "target": "startup", "read": true, "mirror": true}
+  ],
+  "nextId": 9,
+  "notifyPausedUntil": 1767265200000,
+  "language": "es",
+  "autoScan": {"scheduleKey": "weekly 6 03:30", "armed": 1767000000000, "lastRun": 1767261600000, "status": "done", "report": "scan-20260101-100000-report.json", "found": 2, "partial": true, "error": ""},
+  "update": {"lastCheck": 1767261600000, "latest": {"version": "9.9.9", "url": "https://github.com/andresayac/vigil/releases/tag/v9.9.9"}, "notified": "9.9.9", "error": null}
+}

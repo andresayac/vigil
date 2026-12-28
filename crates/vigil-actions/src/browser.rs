@@ -10,11 +10,11 @@ use regex::Regex;
 use serde_json::{Value, json};
 
 use crate::datadir::is_admin;
-use crate::engine::{Builtin, Outcome, run_fn, undo_fn};
+use crate::engine::{OpDef, Outcome};
 use crate::error::{Result, fail};
 use crate::params::Params;
 use crate::registry::{reg_delete, reg_read, reg_write};
-use vigil_i18n::tr;
+use vigil_i18n::{tl, tr};
 
 /// The browsers' policy keys below `SOFTWARE\Policies` (Chromium ones may have `\Recommended`).
 const CHROMIUM: &str = r"(Google\\Chrome|Microsoft\\Edge|BraveSoftware\\Brave)(\\Recommended)?";
@@ -169,15 +169,12 @@ fn undo_policy_remove(u: Params<'_>, _store: &crate::store::Store) -> Result<Str
     ))
 }
 
-pub(crate) fn builtin() -> Vec<Builtin> {
+pub(crate) const OPS: &[OpDef] = &[
     // This user's policies need no administrator rights; the machine's are checked in the op.
-    vec![(
-        "browser.policy_remove",
-        run_fn(op_policy_remove),
-        Some(undo_fn(undo_policy_remove)),
-        true,
-    )]
-}
+    OpDef::new("browser.policy_remove", tl!("Remove browser policy"), op_policy_remove)
+        .undo(undo_policy_remove)
+        .no_admin(),
+];
 
 #[cfg(test)]
 mod tests {

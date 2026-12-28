@@ -15,8 +15,11 @@ use std::time::{Duration, Instant};
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui_kit::{App, AppContext, Context, Entity};
+use vigil_i18n::tr;
 use vigil_sys::metrics::{Snapshot, SystemMonitor};
 use vigil_sys::process::{ProcessRow, ProcessSampler};
+
+use crate::nav::Sampling;
 
 const INTERVAL: Duration = Duration::from_millis(1000);
 /// While the open page shows no process list, the list is read on one sample in this many.
@@ -128,7 +131,7 @@ impl Live {
         });
         let live = cx.new(|_| Live {
             switch: Some(switch),
-            error: spawned.err().map(|e| format!("could not start the live sampler: {e}")),
+            error: spawned.err().map(|e| tr!("could not start the live sampler: {0}", e)),
             ..Default::default()
         });
         let weak = live.downgrade();
@@ -146,12 +149,11 @@ impl Live {
         live
     }
 
-    /// A live page opened (true) or the last one closed (false); `processes`: the page shows the
-    /// process list (Processes, Performance), so it is read on every sample.
-    pub fn set_active(&mut self, active: bool, processes: bool, _cx: &mut Context<Self>) {
-        self.page = active;
+    /// What the page in view reads: nothing, the figures, or the process list on every sample too.
+    pub fn set_sampling(&mut self, sampling: Sampling, _cx: &mut Context<Self>) {
+        self.page = sampling != Sampling::Off;
         if let Some(switch) = &self.switch {
-            switch.set_processes(processes);
+            switch.set_processes(sampling == Sampling::Processes);
         }
         self.apply();
     }
@@ -241,19 +243,19 @@ fn sample_forever(tx: &UnboundedSender<Sample>, switch: &Switch) {
         if monitor.is_none() {
             match SystemMonitor::new() {
                 Ok(created) => monitor = Some(created),
-                Err(error) => errors.push(format!("system counters: {error}")),
+                Err(error) => errors.push(tr!("system counters: {0}", error)),
             }
         }
         if sampler.is_none() {
             match ProcessSampler::new() {
                 Ok(created) => sampler = Some(created),
-                Err(error) => errors.push(format!("process list: {error}")),
+                Err(error) => errors.push(tr!("process list: {0}", error)),
             }
         }
         let snapshot = match monitor.as_mut().map(SystemMonitor::sample) {
             Some(Ok(snap)) => Some(snap),
             Some(Err(error)) => {
-                errors.push(format!("system counters: {error}"));
+                errors.push(tr!("system counters: {0}", error));
                 None
             }
             None => None,
@@ -262,7 +264,7 @@ fn sample_forever(tx: &UnboundedSender<Sample>, switch: &Switch) {
             match sampler.as_mut().map(ProcessSampler::snapshot) {
                 Some(Ok(rows)) => Some(rows),
                 Some(Err(error)) => {
-                    errors.push(format!("process list: {error}"));
+                    errors.push(tr!("process list: {0}", error));
                     None
                 }
                 None => None,

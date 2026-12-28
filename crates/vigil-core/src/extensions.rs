@@ -11,7 +11,8 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 
 use serde_json::json;
 use vigil_i18n::tr;
-use vigil_scan::browsers::{BrowserData, Extension, Policy, Sources};
+pub use vigil_scan::browsers::BrowserData;
+use vigil_scan::browsers::{Extension, Policy, Sources};
 
 use crate::planner::{SpecExt, spec};
 use crate::requests::Plan;
@@ -327,7 +328,8 @@ mod tests {
         let root = format!(r"HKCU\{sub}");
         let list_key = format!(r"{root}\Google\Chrome\ExtensionInstallForcelist");
         let forced = "ppppoooonnnnmmmmllllkkkkjjjjiiii;https://updates.fabrikam.example/crx";
-        vigil_actions::reg_write(&list_key, "1", &json!({"type": "REG_SZ", "data": forced})).expect("scratch policy");
+        vigil_actions::testing::reg_write(&list_key, "1", &json!({"type": "REG_SZ", "data": forced}))
+            .expect("scratch policy");
         let roots = [PolicyRoot {
             machine: false,
             key: sub.clone(),
