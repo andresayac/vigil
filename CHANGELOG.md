@@ -2,7 +2,7 @@
 
 Each release's full notes are on the repository's Releases page.
 
-## Unreleased — redesign
+## 2.7.0 — 2026-12-28
 
 - The navigation has eight sections instead of 24 pages in one list: Home, Assistant, Security, Live, Apps,
   Maintenance, System and History. A section shows its pages as tabs under its title and opens on the one used last;
