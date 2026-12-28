@@ -192,9 +192,6 @@ pub fn in_system_folder(path: &Path) -> bool {
     system_folder_keys().iter().any(|folder| under(&low, folder))
 }
 
-/// The real path of a file or folder: links in its folders resolved, short names (`PROGRA~1`)
-/// expanded, the case on disk. The last part is opened without following a link. `None` when it
-/// cannot be opened, or when it is on a network share.
 /// `path` with every short (8.3) name expanded to its long name, without resolving links: a
 /// folder that is a junction keeps its own name. Comparing this with the real path read through
 /// a handle tells a link on the way apart from a short name (`C:\Users\RUNNER~1\…`). Returns the
@@ -222,6 +219,9 @@ pub fn long_path(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
+/// The real path of a file or folder: links in its folders resolved, short names (`PROGRA~1`)
+/// expanded, the case on disk. The last part is opened without following a link. `None` when it
+/// cannot be opened, or when it is on a network share.
 pub fn resolved_path(path: &Path) -> Option<PathBuf> {
     let handle = crate::win::open(path, READ_ATTRIBUTES, BACKUP_SEMANTICS | OPEN_REPARSE_POINT).ok()?;
     let real = crate::win::final_path_exact(handle.0)?;

@@ -37,6 +37,23 @@ pub fn inside_root(real: &str, root: &RootIdentity) -> bool {
     real.starts_with(&format!("{}\\", real_root.trim_end_matches('\\')))
 }
 
+/// The real path of `path`; while it does not exist yet, the real path of its nearest folder that
+/// does and the rest as given. Without this, a folder created later under a short (8.3) name would
+/// be known by that name only, and its real path would not match.
+fn resolved_or_parent(path: &Path) -> PathBuf {
+    path.ancestors()
+        .find_map(|base| {
+            let real = resolved_path(base)?;
+            let rest = path.strip_prefix(base).ok()?;
+            Some(if rest.as_os_str().is_empty() {
+                real
+            } else {
+                real.join(rest)
+            })
+        })
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
 /// Where cleanup may delete, from folders Windows itself names (never environment variables a
 /// program can change). A root is cleaned only when its real path, read through a handle, is
 /// inside one of `allowed` and inside none of `protected`.
@@ -82,10 +99,7 @@ impl RootPolicy {
         let real = |paths: &[PathBuf]| -> Vec<String> {
             let mut out: Vec<String> = Vec::new();
             for path in paths {
-                for form in [resolved_path(path), Some(long_path(path)), Some(path.clone())]
-                    .into_iter()
-                    .flatten()
-                {
+                for form in [resolved_or_parent(path), long_path(path), path.clone()] {
                     let text = crate::win::normcase(&form.to_string_lossy())
                         .trim_end_matches('\\')
                         .to_string();
