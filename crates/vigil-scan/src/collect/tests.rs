@@ -1,14 +1,11 @@
 use crate::lenient::{Get, list};
-use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use super::extensions::*;
 use super::powershell::*;
-use super::programs::*;
 use super::*;
 
 /// `cmd /c "start /b ping -n 47 … & …"`: cmd starts a grandchild that inherits the output
@@ -56,6 +53,23 @@ fn a_grandchild_left_running_does_not_hold_the_output() {
     assert!(String::from_utf8_lossy(&finished.stdout).contains("finished"));
 }
 
+/// A pipe another process keeps open does not lose what the child already wrote.
+#[test]
+fn output_that_arrived_is_kept_when_the_pipe_stays_open() {
+    let (reader, mut writer) = std::io::pipe().expect("pipe");
+    let output = Output::read(Some(reader));
+    std::io::Write::write_all(&mut writer, b"VIGIL-JSON:{}\n").expect("written");
+    let started = Instant::now();
+    assert_eq!(output.finish(Duration::from_millis(500)), b"VIGIL-JSON:{}\n");
+    assert!(started.elapsed() >= Duration::from_millis(400), "it waited for the end");
+    drop(writer);
+    assert!(
+        Output::read(None::<std::io::Empty>)
+            .finish(Duration::from_secs(20))
+            .is_empty()
+    );
+}
+
 #[cfg(windows)]
 #[test]
 fn a_timeout_ends_the_whole_process_tree() {
@@ -65,7 +79,6 @@ fn a_timeout_ends_the_whole_process_tree() {
     assert!(matches!(result, Err(ChildError::Timeout)));
     assert!(started.elapsed() < Duration::from_secs(8), "{:?}", started.elapsed());
 }
-use crate::lenient::{is_false, obj};
 
 #[test]
 fn collector_scripts_are_ascii() {
@@ -275,14 +288,4 @@ fn a_collector_runs_from_standard_input_with_its_input() {
             .iter()
             .any(|f| f.at("path").as_str().is_some_and(|p| p.contains('\u{e9}')))
     );
-}
-
-#[test]
-fn locations_and_flags() {
-    assert_eq!(chrome_location(&json!(7)), "forced by policy");
-    assert_eq!(chrome_location(&Value::Null), "extensions folder");
-    assert_eq!(chrome_location(&json!(42)), "unknown");
-    assert!(is_false(&json!(false)));
-    assert!(MSG_RE.is_valid() && CHROME_ID.is_valid() && EIGHT_DIGITS.is_valid());
-    assert_eq!(obj(&json!({})).len(), 0);
 }

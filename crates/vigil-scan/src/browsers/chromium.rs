@@ -1,14 +1,67 @@
 //! Chromium browsers: profiles, extensions and why each is there or off.
 
-use crate::collect::{localized, read_json};
-use crate::lenient::{Get, as_integral, list, text};
+use crate::lenient::{Get, as_integral, list, lower, rx, text, truthy};
+use crate::ntpath::join;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use vigil_i18n::tl;
 
 use super::{
-    Extension, MAX_HOSTS, MAX_JSON, all_sites, chrome_id, file_name, is_host, store_update, strings, version_key,
+    Extension, MAX_HOSTS, MAX_JSON, all_sites, chrome_id, file_name, is_host, read_json, store_update, strings,
+    version_key,
 };
+
+rx!(MSG_RE, r"^__MSG_(.+)__$");
+
+/// Resolves `__MSG_key__` names using the extension's `_locales` files.
+pub(crate) fn localized(manifest: &Map<String, Value>, ext_dir: &str, value: &str) -> String {
+    let Some(caps) = MSG_RE.captures(value) else {
+        return value.to_string();
+    };
+    let key = lower(caps.get(1).map_or("", |m| m.as_str()));
+    let default_locale = manifest
+        .get("default_locale")
+        .filter(|v| truthy(v))
+        .map(crate::lenient::str_of);
+    for locale in [
+        default_locale,
+        Some("en".into()),
+        Some("en_US".into()),
+        Some("es".into()),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let path = join(ext_dir, &["_locales", &locale, "messages.json"]);
+        if let Some(Value::Object(messages)) = read_json(&path, 4 * 1024 * 1024) {
+            for (name, entry) in &messages {
+                if lower(name) == key && entry.is_object() && truthy(entry.at("message")) {
+                    return crate::lenient::str_of(entry.at("message"));
+                }
+            }
+        }
+    }
+    value.to_string()
+}
+
+/// Chromium's ManifestLocation enum: 7 = external policy download, 8 = command line, 9 = external policy.
+/// `posture/inventory.rs` matches the policy, unpacked and external values by prefix.
+pub(super) fn chrome_location(location: &Value) -> &'static str {
+    match as_integral(location) {
+        Some(1) => tl!("store"),
+        Some(2) => tl!("external (preferences)"),
+        Some(3) => tl!("external (registry)"),
+        Some(4) => tl!("unpacked (developer mode)"),
+        Some(5) => tl!("browser component"),
+        Some(6) => tl!("external (download)"),
+        Some(7 | 9) => tl!("forced by policy"),
+        Some(8) => tl!("command line"),
+        Some(10) => tl!("browser component (external)"),
+        _ if location.is_null() => tl!("extensions folder"),
+        _ => tl!("unknown"),
+    }
+}
 
 /// Windows FILETIME microseconds since 1601 (as Chromium writes them) -> Unix ms.
 fn chromium_time(value: &Value) -> i64 {
@@ -359,6 +412,8 @@ pub(super) fn chromium_profile(
             path: dir_text,
             icon,
             component: source == "component",
+            origin: chrome_location(info.at("location")),
+            from_store: info.at("from_webstore").as_bool(),
         });
     }
     out

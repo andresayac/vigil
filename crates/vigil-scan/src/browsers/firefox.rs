@@ -1,13 +1,14 @@
 //! Firefox profiles and their extensions.
 
-use crate::collect::{read_json, read_text};
+use crate::collect::read_text;
 use crate::lenient::{Get, as_integral, list, text};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::chromium::{permission_flags, source_flags};
-use super::{Extension, MAX_HOSTS, MAX_JSON, file_name, same_path, strings};
+use super::{Extension, MAX_HOSTS, MAX_JSON, file_name, read_json, same_path, strings};
+use vigil_i18n::tl;
 
 /// The profiles listed in Firefox's profiles.ini (or found in its Profiles folder): (folder,
 /// folder name, profile name).
@@ -159,6 +160,14 @@ pub(super) fn firefox_profile(dir: &Path, folder: &str, profile: &str, account: 
             path,
             icon: String::new(),
             component: source == "component",
+            origin: match source {
+                "policy" => tl!("forced by policy"),
+                "unpacked" => tl!("unpacked (developer mode)"),
+                _ if !signed => tl!("not signed by Mozilla"),
+                "external" => tl!("external (registry)"),
+                _ => tl!("signed by Mozilla"),
+            },
+            from_store: None,
         });
     }
     out

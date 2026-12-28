@@ -10,7 +10,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 use vigil_i18n::tr;
 
@@ -173,7 +173,7 @@ pub(crate) enum ChildError {
 
 /// How long the pipe readers may take to finish once the child has exited or been killed. A
 /// grandchild that kept the pipes open (and escaped the job) cannot hold the caller forever.
-const READER_GRACE: Duration = Duration::from_secs(10);
+const READER_GRACE: Duration = Duration::from_secs(3);
 
 /// A Windows job object holding a child and everything it starts. Ending it (or dropping it, as
 /// the job kills its processes when its last handle closes) ends the whole tree: a `.cmd` shim
@@ -249,6 +249,41 @@ impl Drop for ProcessTree {
     }
 }
 
+/// What a child writes to one of its pipes, read on a thread of its own as it arrives: a pipe some
+/// other process keeps open delays the end, but does not lose what was already written.
+pub(super) struct Output {
+    read: Arc<Mutex<Vec<u8>>>,
+    ended: mpsc::Receiver<()>,
+}
+
+impl Output {
+    pub(super) fn read(pipe: Option<impl Read + Send + 'static>) -> Self {
+        let read = Arc::new(Mutex::new(Vec::new()));
+        let (send, ended) = mpsc::channel();
+        if let Some(mut pipe) = pipe {
+            let into = Arc::clone(&read);
+            std::thread::spawn(move || {
+                let mut chunk = vec![0u8; 64 * 1024];
+                while let Ok(n) = pipe.read(&mut chunk)
+                    && n > 0
+                {
+                    into.lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .extend_from_slice(&chunk[..n]);
+                }
+                let _ = send.send(());
+            });
+        }
+        Self { read, ended }
+    }
+
+    /// Everything written, waiting `grace` at most for the pipe to close.
+    pub(super) fn finish(self, grace: Duration) -> Vec<u8> {
+        let _ = self.ended.recv_timeout(grace);
+        std::mem::take(&mut self.read.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
 /// Runs a command with an optional stdin text, a timeout and cancellation. The child and every
 /// process it starts run in one job: on timeout or cancellation the whole tree is ended, and once
 /// the child exits anything it left running is ended too. Reading its output never waits more
@@ -273,19 +308,8 @@ pub(crate) fn run_child(
             let _ = stdin.write_all(text.as_bytes());
         })
     });
-    let read_all = |pipe: Option<Box<dyn Read + Send>>| {
-        let (send, receive) = mpsc::channel();
-        std::thread::spawn(move || {
-            let mut out = Vec::new();
-            if let Some(mut pipe) = pipe {
-                let _ = pipe.read_to_end(&mut out);
-            }
-            let _ = send.send(out);
-        });
-        receive
-    };
-    let stdout = read_all(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
-    let stderr = read_all(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let stdout = Output::read(child.stdout.take());
+    let stderr = Output::read(child.stderr.take());
     let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
@@ -313,8 +337,7 @@ pub(crate) fn run_child(
     if let Some(writer) = writer {
         let _ = writer.join();
     }
-    let stdout = stdout.recv_timeout(READER_GRACE).unwrap_or_default();
-    let stderr = stderr.recv_timeout(READER_GRACE).unwrap_or_default();
+    let (stdout, stderr) = (stdout.finish(READER_GRACE), stderr.finish(READER_GRACE));
     let status = status?;
     Ok(Finished {
         code: status.code(),

@@ -245,6 +245,44 @@ fn chromium_and_firefox_profiles_are_read() {
     );
 }
 
+/// What the report reads: the words `posture/inventory.rs` matches, and nothing of the browser itself.
+#[test]
+fn the_inventory_says_where_each_extension_came_from() {
+    let temp = Temp::new("inventory");
+    let data = read(&Sources {
+        homes: vec![fake_home(&temp.0)],
+        policy_roots: Vec::new(),
+        firefox_dirs: Vec::new(),
+    });
+    let one = |profile_dir: &str, browser: &str, id: &str| record(find(&data, browser, profile_dir, id));
+    let notes = one("Default", "Chrome", NOTES);
+    assert_eq!(
+        (&notes["origin"], &notes["version"]),
+        (&json!("store"), &json!("1.10.0"))
+    );
+    assert_eq!(notes["from_webstore"], true);
+    assert!(notes["origin"] == "store" && notes["hosts"].is_array());
+    let coupons = one("Default", "Chrome", COUPONS);
+    assert!(coupons["origin"].as_str().is_some_and(|o| o.starts_with("external")));
+    assert_eq!(coupons["enabled"], false);
+    assert_eq!(one("Default", "Chrome", DEV)["origin"], "unpacked (developer mode)");
+    let firefox = "abcd1234.default-release";
+    assert_eq!(
+        one(firefox, "Firefox", "notes@contoso.example")["origin"],
+        "signed by Mozilla"
+    );
+    assert_eq!(
+        one(firefox, "Firefox", "helper@fabrikam.example")["origin"],
+        "not signed by Mozilla"
+    );
+    assert_eq!(
+        one(firefox, "Firefox", "forced@northwind.example")["origin"],
+        "forced by policy"
+    );
+    assert_eq!(chrome_location(&Value::Null), "extensions folder");
+    assert_eq!(chrome_location(&json!(42)), "unknown");
+}
+
 #[test]
 fn other_accounts_get_their_own_keys() {
     let temp = Temp::new("accounts");

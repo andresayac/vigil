@@ -1,13 +1,15 @@
-//! Processes, services, drivers, scheduled tasks and the network, read with the readers of
+//! Processes, services, drivers, scheduled tasks, installed programs and the network, read with the readers of
 //! `vigil-sys` that the pages also use. The words (`Running`, `Auto`, `Logon`…) are the ones saved
 //! reports already have.
+
+use std::collections::HashSet;
 
 use chrono::{DateTime, Local};
 use serde_json::{Value, json};
 use vigil_i18n::tr;
 use vigil_sys::net::Endpoint;
 use vigil_sys::tasks::{ScheduledTask, TaskAction};
-use vigil_sys::{net, netcfg, process, services, tasks};
+use vigil_sys::{net, netcfg, process, programs, services, tasks};
 
 use crate::lenient::round_to;
 
@@ -26,6 +28,32 @@ fn capitalized(words: &str) -> String {
             .unwrap_or_default()
     };
     words.split('_').map(word).collect::<Vec<_>>().join(" ")
+}
+
+/// The programs of the Installed apps list, without repeats.
+pub(super) fn collect_programs() -> Vec<Value> {
+    let mut seen = HashSet::new();
+    programs::list()
+        .iter()
+        .filter(|p| seen.insert((p.name.to_lowercase(), p.version.clone())))
+        .map(|p| {
+            let scope = match p.scope.as_str() {
+                "machine32" => "machine (32-bit)",
+                other => other,
+            };
+            json!({
+                "name": p.name,
+                "publisher": p.publisher,
+                "version": p.version,
+                // Only the day its installer wrote down.
+                "installed": if p.installed_estimated { Value::Null } else { known(&p.installed) },
+                "location": p.location,
+                "uninstall": p.uninstall,
+                "scope": scope,
+                "key": p.id,
+            })
+        })
+        .collect()
 }
 
 /// Every running process.

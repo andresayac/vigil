@@ -8,16 +8,18 @@
 //! `extensions.json`. Browser policies live under `SOFTWARE\Policies` (for the machine and for the
 //! user) and, for Firefox, in `distribution\policies.json` next to the browser.
 //!
-//! The scan reads extensions on its own (`collect.rs`) for the report; this module adds what the
-//! page shows: the profiles' names, where each extension came from, why it is turned off, when it
-//! was installed, what its permissions allow, and the policies that force or redirect things.
+//! One reader for the page and for the scan ([`inventory`]): the profiles' names, where each
+//! extension came from, why it is turned off, when it was installed, what its permissions allow,
+//! and the policies that force or redirect things.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
+use vigil_i18n::tl;
 
+use crate::collect::read_text;
 use crate::lenient::list;
 use crate::ntpath::known;
 use crate::winreg::{self, Hive, RegData, View};
@@ -114,6 +116,12 @@ pub struct Extension {
     pub icon: String,
     /// Part of the browser itself (hidden on the page unless asked for).
     pub component: bool,
+    /// Where it came from as the report says it; `posture/inventory.rs` matches these words.
+    #[serde(skip)]
+    pub origin: &'static str,
+    /// What a Chromium browser recorded about its own store (`None` when nothing).
+    #[serde(skip)]
+    pub from_store: Option<bool>,
 }
 
 /// One browser policy value.
@@ -355,6 +363,33 @@ pub fn read(sources: &Sources) -> BrowserData {
     }
 }
 
+/// The extensions as the scan's inventory lists them: this account's and, with administrator
+/// rights, the other accounts'.
+pub(crate) fn inventory(elevated: bool) -> Vec<Value> {
+    let data = read(&Sources::live(elevated));
+    data.extensions.iter().filter(|e| !e.component).map(record).collect()
+}
+
+fn record(ext: &Extension) -> Value {
+    let forced = ext.flags.iter().any(|flag| flag == "policy");
+    let known = |text: &str| if text.is_empty() { Value::Null } else { json!(text) };
+    json!({
+        "browser": ext.browser,
+        "profile": ext.profile_dir,
+        "id": ext.id,
+        "name": ext.name,
+        "version": ext.version,
+        "description": ext.description,
+        "enabled": ext.enabled,
+        "origin": if forced { tl!("forced by policy") } else { ext.origin },
+        "from_webstore": ext.from_store,
+        "update_url": known(&ext.update_url),
+        "permissions": ext.permissions,
+        "hosts": ext.hosts.iter().take(25).collect::<Vec<_>>(),
+        "path": known(&ext.path),
+    })
+}
+
 /// Extensions a policy forces get the "policy" flag, whatever their own record says.
 fn mark_forced(extensions: &mut [Extension], policies: &[Policy]) {
     let forced: BTreeSet<(String, String)> = policies
@@ -367,6 +402,15 @@ fn mark_forced(extensions: &mut [Extension], policies: &[Policy]) {
             ext.flags.insert(0, "policy".into());
         }
     }
+}
+
+/// The JSON of a file no larger than `max_bytes`; `None` when it is not there or is not JSON.
+fn read_json(path: &str, max_bytes: u64) -> Option<Value> {
+    let metadata = std::fs::metadata(path).ok()?;
+    if metadata.len() > max_bytes {
+        return None;
+    }
+    serde_json::from_str(&read_text(Path::new(path)).ok()?).ok()
 }
 
 /// Text items of a JSON list.

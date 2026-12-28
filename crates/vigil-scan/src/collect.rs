@@ -67,19 +67,15 @@ pub(crate) fn collect_signatures(paths: &[String], cancel: &AtomicBool) -> Resul
 }
 
 mod autoruns;
-mod extensions;
 mod live;
 mod powershell;
-mod programs;
 mod sysconfig;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use autoruns::{collect_autoruns, list_startup_files};
-pub(crate) use extensions::{collect_extensions, localized, read_json};
 pub(crate) use powershell::{ChildError, Finished, powershell_path, read_text, run_child};
 use powershell::{EARLIER_COLLECTORS_BEFORE, own_command_tail, own_script_hashes, run_collector};
-pub(crate) use programs::collect_programs;
 pub(crate) use sysconfig::collect_sysconfig;
 
 /// Vigil runs with administrator rights.
@@ -136,8 +132,10 @@ fn jobs() -> Vec<(&'static str, Job)> {
             run_collector("events", &params, None, 600, cancel)
         }),
         ("autoruns", |_, _, _| Ok(Value::Array(collect_autoruns()))),
-        ("programs", |_, _, _| Ok(Value::Array(collect_programs()))),
-        ("extensions", |_, _, _| Ok(Value::Array(collect_extensions()))),
+        ("programs", |_, _, _| Ok(Value::Array(live::collect_programs()))),
+        ("extensions", |_, _, _| {
+            Ok(Value::Array(crate::browsers::inventory(is_admin())))
+        }),
         ("sysconfig", |_, _, _| Ok(collect_sysconfig())),
         // Hashes every driver file: its own job, so it runs next to the others.
         ("vulnerable_drivers", |_, days, _| Ok(crate::vulndrv::collect(days))),

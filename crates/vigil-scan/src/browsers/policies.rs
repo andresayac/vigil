@@ -1,12 +1,11 @@
 //! Policies that install extensions or change the browser.
 
-use crate::collect::read_json;
 use crate::lenient::{Get, list, text};
 use crate::winreg::{self, Hive, RegData, View};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-use super::{MAX_DATA, MAX_POLICY_VALUES, POLICY_VENDORS, Policy, PolicyRoot, store_update};
+use super::{MAX_DATA, MAX_POLICY_VALUES, POLICY_VENDORS, Policy, PolicyRoot, read_json, store_update};
 
 /// How a policy is shown and whether Vigil may remove it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
